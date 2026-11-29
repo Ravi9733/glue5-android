@@ -21,7 +21,7 @@ class ConverterUiTextTest {
 
     @Test
     fun outputGuidanceRequiresASeparateStagingFolderAndMergeIntoData() {
-        assertTrue(ConverterUiText.OUTPUT_GUIDANCE.contains("separate empty staging folder"))
+        assertTrue(ConverterUiText.OUTPUT_GUIDANCE.contains("separate empty staging folder outside the selected PC source tree"))
         assertTrue(ConverterUiText.OUTPUT_GUIDANCE.contains("merge only the generated RPF files"))
         assertTrue(ConverterUiText.OUTPUT_GUIDANCE.contains("never replace the whole data/ folder"))
     }

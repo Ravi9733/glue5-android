@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -782,6 +783,36 @@ class MainActivity : Activity() {
                 check(destination!!.listFiles().isEmpty()) {
                     "Bulk conversion requires a separate empty staging folder. Do not select the PC source folder or the live Glue5 data/ folder."
                 }
+
+                // SAF tree URIs expose opaque document IDs. Compare those IDs while walking
+                // the source tree so an empty child folder cannot accidentally be selected
+                // as the output staging folder and receive converted archives in-place.
+                val destinationAuthority = destinationUri.authority
+                    ?: error("Cannot identify the output folder's SAF provider")
+                val destinationDocumentId = runCatching {
+                    DocumentsContract.getTreeDocumentId(destinationUri)
+                }.getOrElse {
+                    error("Cannot safely identify the output staging folder through the document provider")
+                }
+                fun ensureDestinationOutsideSource(candidate: DocumentFile, isSourceRoot: Boolean = false) {
+                    if (candidate.uri.authority != destinationAuthority) return
+                    val candidateDocumentId = runCatching {
+                        if (isSourceRoot) DocumentsContract.getTreeDocumentId(sourceTree)
+                        else DocumentsContract.getDocumentId(candidate.uri)
+                    }.getOrElse {
+                        error("Cannot safely compare a source folder with the output staging folder")
+                    }
+                    check(!SafTreeContainmentPolicy.isSameDirectory(
+                        candidate.uri.authority,
+                        candidateDocumentId,
+                        destinationAuthority,
+                        destinationDocumentId
+                    )) {
+                        "Output staging folder is inside the selected PC GTA V source tree. Choose an empty folder outside the source tree."
+                    }
+                }
+                ensureDestinationOutsideSource(sourceRoot!!, isSourceRoot = true)
+
                 val archives = mutableListOf<Pair<DocumentFile, String>>()
                 val stack = ArrayDeque<Pair<DocumentFile, String>>()
                 var scannedItems = 0
@@ -798,6 +829,7 @@ class MainActivity : Activity() {
                         val childName = child.name ?: continue
                         val relative = if (relativeDir.isEmpty()) childName else relativeDir + "/" + childName
                         if (child.isDirectory) {
+                            ensureDestinationOutsideSource(child)
                             stack.add(child to relative)
                         } else if (child.isFile && childName.endsWith(".rpf", true)) {
                             archives.add(child to relativeDir)
@@ -816,7 +848,7 @@ class MainActivity : Activity() {
                     "Bulk output paths collide case-insensitively: " + outputCollisions.take(5).joinToString("; ")
                 }
                 report.appendLine("RPF archives discovered: " + archives.size)
-                report.appendLine("Bulk output preflight: empty staging folder and unique case-insensitive paths")
+                report.appendLine("Bulk output preflight: empty staging folder outside source tree; SAF document identity and case-insensitive paths checked")
                 for ((index, pair) in archives.withIndex()) {
                     val archive = pair.first
                     val relativeDir = pair.second

@@ -29,7 +29,7 @@ Bulk conversion now requires a separate empty staging folder and rejects case-in
 
 ## Bulk output staging and Glue5 placement
 
-For bulk conversion, select a **separate empty staging folder**. The app writes only the discovered RPF archives and mirrors their relative paths from the selected PC GTA V folder. It rejects a non-empty staging folder and checks all planned archive paths for case-insensitive collisions before writing any output.
+For bulk conversion, select a **separate empty staging folder outside the selected PC GTA V source tree**. The app writes only the discovered RPF archives and mirrors their relative paths from the selected PC GTA V folder. It rejects a non-empty staging folder, compares Android Storage Access Framework provider/document IDs while walking the source tree, and aborts before writing if the selected output folder is the source root or any visible descendant. If the provider cannot expose the IDs needed for a same-provider comparison, the operation fails closed. It also checks all planned archive paths for case-insensitive collisions before writing any output.
 
 The Glue5 readiness checker takes the **Glue5 game root** (the parent containing data/ and b/<build>/shaders/). The converter's bulk output belongs inside that game's data/ tree only after a backup. Do not select the live data/ folder as the staging destination, and do not replace the whole data/ directory with converter output: this tool does not copy loose XML, other loose metadata, or translated shaders. Merge only the generated RPF files at their matching relative paths, and keep all originals.
 

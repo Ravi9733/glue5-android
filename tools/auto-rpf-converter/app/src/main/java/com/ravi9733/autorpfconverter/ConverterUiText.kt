@@ -7,7 +7,7 @@ internal object ConverterUiText {
         "Android converter $VERSION • Gen9→Legacy + RPF7 + DLC/audio metadata validation"
 
     const val OUTPUT_GUIDANCE =
-        "Bulk conversion writes only RPF archives into a separate empty staging folder and mirrors the PC folder paths. " +
+        "Bulk conversion writes only RPF archives into a separate empty staging folder outside the selected PC source tree and mirrors the PC folder paths. " +
         "After backing up your game data, merge only the generated RPF files into Glue5 game/data/; never replace the whole data/ folder."
 
     const val WELCOME =
