@@ -161,3 +161,12 @@ The platform resolver uses the pinned RAGEKIT `Rpf::resolve` and `Rpf::open_chil
 ## Temporary workspace cleanup
 
 The Android app uses a guarded app-private workspace for each selected-archive conversion, each bulk archive, and each DLC audit. The workspace is cleared before use and deleted in a `finally` block after success or failure, so multi-gigabyte source/output copies do not accumulate between archives. Workspace paths are checked for symbolic links before recursive deletion. JVM tests cover stale-workspace replacement, cleanup after use, and symlink rejection.
+
+
+## Latest update (v0.3.18)
+
+- Bulk conversion now rejects an output staging folder that is the selected source root or a visible descendant of it. This closes a path where an empty folder inside the PC GTA V tree could pass the old “empty staging folder” check and receive newly written RPF archives.
+- The Android SAF preflight compares provider authorities and opaque document IDs for the source root and each traversed source directory against the selected output tree ID. A same-provider identity lookup failure aborts before any conversion output is written.
+- Added pure Kotlin regression tests for identical document identity, different folders, different providers and missing identity values. UI guidance and this README now explicitly require staging outside the selected source tree.
+- This is a staging/output safety improvement only; it does not add new resource conversion formats or establish Glue5 runtime compatibility.
+- App version 0.3.18, version code 21.
