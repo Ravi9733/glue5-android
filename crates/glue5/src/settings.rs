@@ -420,19 +420,10 @@ impl Settings {
                 },
             );
         }
-        // Locked smooth-play profile: 30 FPS everywhere, 50% render scale,
-        // Bicubic reconstruction only, with VSync enabled. Apply after all
-        // one-time migrations so older profiles cannot restore 40/60 FPS.
-        settings.max_fps = 30;
-        settings.render_scale = Some(0.50);
-        settings.upscaler = Upscaling::Bicubic;
-        settings.frame_generation = false;
-        #[cfg(target_os = "android")]
-        {
-            // Never leave an old low-memory preset active on the Android build.
-            settings.low_memory = false;
-            settings.mods = true;
-        }
+        // Do not force a performance preset on every launch. The one-time
+        // Android migrations above provide a conservative first-run profile;
+        // after that, the player's saved graphics and frame-pacing choices
+        // must remain intact across restarts.
         settings
     }
 
@@ -504,6 +495,35 @@ mod tests {
         assert_eq!(Settings::load(&dir).overlay, PerfOverlay::MetalHud);
         std::fs::write(dir.join("glue5.json"), r#"{"metal_hud": false}"#).unwrap();
         assert_eq!(Settings::load(&dir).overlay, PerfOverlay::Off);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saved_performance_settings_are_not_overridden_on_load() {
+        let dir = std::env::temp_dir().join(format!("glue5-settings-performance-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("glue5.json"),
+            r#"{
+                "android_performance_profile_applied": true,
+                "android_performance_profile_v2_applied": true,
+                "android_performance_profile_v3_applied": true,
+                "android_performance_profile_v4_applied": true,
+                "android_high_quality_profile_applied": true,
+                "android_balanced_performance_profile_applied": true,
+                "android_performance_profile_v5_applied": true,
+                "max_fps": 45,
+                "render_scale": 0.8,
+                "upscaler": "bicubic",
+                "frame_generation": true
+            }"#,
+        ).unwrap();
+
+        let settings = Settings::load(&dir);
+        assert_eq!(settings.max_fps, 45);
+        assert_eq!(settings.render_scale, Some(0.8));
+        assert_eq!(settings.upscaler, Upscaling::Bicubic);
+        assert!(settings.frame_generation);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
