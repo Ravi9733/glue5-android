@@ -23,7 +23,7 @@ class RpfEditSessionTest {
         out.write(((value ushr 24) and 255).toInt())
     }
 
-    private fun fixture(dir: File): File {
+    private fun fixture(dir: File, encryptedBinary: Boolean = false): File {
         val f = File(dir, "fixture.rpf")
         val names = "root\u0000hello.txt\u0000".toByteArray(Charsets.UTF_8)
         RandomAccessFile(f, "rw").use { r ->
@@ -34,7 +34,7 @@ class RpfEditSessionTest {
             // Uncompressed binary "hello", beginning at 512-byte block 1.
             r.write(5); r.write(0); r.write(0); r.write(0); r.write(0)
             r.write(1); r.write(0); r.write(0)
-            u32(r, 5); u32(r, 0)
+            u32(r, 5); u32(r, if (encryptedBinary) 1 else 0)
             r.write(names)
             r.seek(512); r.write("hello".toByteArray())
         }
@@ -422,22 +422,45 @@ class RpfEditSessionTest {
         }
     }
 
-    @Test fun ngStyleYscResourceIsPreservedByteForByteInOpenArchiveRepack() {
+    @Test fun ngStyleYscResourceIsPreservedByteForByteInOpenAndNoneArchiveRepack() {
         val dir = createTempDir(prefix = "rpf-ysc-preserve-test-")
         try {
-            val source = resourceFixture(dir, "main.ysc")
+            for ((encryption, label) in listOf(0x4E45504FL to "OPEN", 0L to "NONE")) {
+                val source = resourceFixture(dir, "main.ysc", encryption)
+                val archive = RpfArchive.open(source)
+                val script = archive.entries.single { it.isResource }
+                assertTrue(script.encrypted)
+                val before = ByteArrayOutputStream().also { archive.copyRaw(script, it) }.toByteArray()
+                val output = File(dir, "preserved-script-${label.lowercase()}.rpf")
+                RpfEditSession(archive, File(dir, "work").apply { mkdirs() }).saveAs(output)
+                val reopened = RpfArchive.open(output)
+                assertEquals(label, reopened.encryptionLabel)
+                val copied = reopened.entries.single { it.name == "main.ysc" }
+                assertTrue(copied.encrypted)
+                val after = ByteArrayOutputStream().also { reopened.copyRaw(copied, it) }.toByteArray()
+                assertTrue(before.contentEquals(after))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun encryptedBinaryInOpenArchiveMustBeRemovedBeforeRepack() {
+        val dir = createTempDir(prefix = "rpf-encrypted-binary-test-")
+        try {
+            val source = fixture(dir, encryptedBinary = true)
             val archive = RpfArchive.open(source)
-            val script = archive.entries.single { it.isResource }
-            assertTrue(script.encrypted)
-            val before = ByteArrayOutputStream().also { archive.copyRaw(script, it) }.toByteArray()
-            val output = File(dir, "preserved-script.rpf")
-            RpfEditSession(archive, File(dir, "work").apply { mkdirs() }).saveAs(output)
+            val entry = archive.entries.single { !it.isDirectory }
+            assertTrue(entry.encrypted)
+            val editor = RpfEditSession(archive, File(dir, "work").apply { mkdirs() })
+            val output = File(dir, "without-locked-binary.rpf")
+            assertTrue(runCatching { editor.saveAs(output) }.isFailure)
+            assertFalse(output.exists())
+
+            editor.remove(entry.index)
+            editor.saveAs(output)
             val reopened = RpfArchive.open(output)
-            assertEquals("OPEN", reopened.encryptionLabel)
-            val copied = reopened.entries.single { it.name == "main.ysc" }
-            assertTrue(copied.encrypted)
-            val after = ByteArrayOutputStream().also { reopened.copyRaw(copied, it) }.toByteArray()
-            assertTrue(before.contentEquals(after))
+            assertTrue(reopened.entries.none { it.name == "hello.txt" })
         } finally {
             dir.deleteRecursively()
         }
