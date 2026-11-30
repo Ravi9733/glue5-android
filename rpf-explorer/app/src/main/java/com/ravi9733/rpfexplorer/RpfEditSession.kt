@@ -140,8 +140,9 @@ internal class RpfEditSession(private val archive: RpfArchive, private val workD
             archive.entries.none { it.isResource && it.encrypted && it.index !in removals }) {
             "AES-encrypted YSC resources cannot be preserved in a NONE output. Remove them before saving."
         }
-        require(archive.encryptionLabel == "AES" || archive.encryptionLabel == "NG" || archive.entries.none { it.encrypted && it.index !in removals }) {
-            "Encrypted payloads need compatible keys before repacking."
+        require(archive.encryptionLabel == "AES" || archive.encryptionLabel == "NG" ||
+            archive.entries.none { it.encrypted && !it.isResource && it.index !in removals }) {
+            "Encrypted binary payloads need compatible keys before repacking."
         }
 
         directoryRanges.clear()
