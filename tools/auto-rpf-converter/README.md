@@ -3,7 +3,7 @@
 Android ARM64 conversion prototype for GTA V RPF7 archives. It reads a selected archive directly from disk or recursively discovers RPF files in a selected GTA V folder, converts supported Enhanced (Gen9) resources to the Legacy resource layouts used by the classic PC edition, and builds new OPEN RPF7 archives. Original PC archives are never modified.
 
 
-## Latest Android safety update (0.3.17)
+## Latest Android safety update (0.3.18)
 
 The app displays its current version in the subtitle and accurately separates Gen9-to-Legacy conversions from parser-validated, byte-preserved formats. The share action exports the latest completed report. RPF output verification requires case-exact paths and unchanged logical sizes for pass-through binary entries. The Glue5 folder probe now mirrors the actual runtime predicate: it checks data/, b/<build>/shaders/index.json, and rejects a root .glue5-stream partial-cache marker. New JVM tests cover a missing shader index and an unfinished stream cache.
 
