@@ -403,11 +403,13 @@ class RpfEditSessionTest {
         }
     }
 
-    @Test fun encryptedYscResourceIsDetectedAndBlocksUnsafeRepack() {
+    @Test fun aesEncryptedYscResourceIsDetectedAndBlocksUnsafeRepack() {
         val dir = createTempDir(prefix = "rpf-ysc-test-")
         try {
-            val source = resourceFixture(dir, "script.ysc")
-            val archive = RpfArchive.open(source)
+            val key = ByteArray(32) { (it * 13 + 7).toByte() }
+            val source = resourceFixture(dir, "script.ysc", 0x0FFFFFF9L, key)
+            val archive = RpfArchive.open(source, key)
+            assertEquals("AES", archive.encryptionLabel)
             val script = archive.entries.single { it.isResource }
             assertTrue(script.encrypted)
             val editor = RpfEditSession(archive, File(dir, "work").apply { mkdirs() })
