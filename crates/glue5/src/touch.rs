@@ -48,7 +48,7 @@ use crate::haptics;
 /// Stick travel, in points (scaled with the controls).
 const STICK_RADIUS: f32 = 64.0;
 /// Phones are held closer: their controls are this much smaller.
-const PHONE_SCALE: f32 = 0.82;
+const PHONE_SCALE: f32 = 0.90;
 /// Below this many points on its short side, a screen is a phone's.
 const PHONE_SIDE: f32 = 500.0;
 
