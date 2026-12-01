@@ -176,6 +176,17 @@ fn the_layout_follows_the_player() {
     for b in [button::WEST, button::NORTH, button::R2, button::L1] {
         assert!(!bits.contains(&b), "{b:#x} still shown with the phone out");
     }
+    // A car has separate left/right steering taps as well as its pedals.
+    t.set_context(context(Activity::Driving(Driving::Car)));
+    let steering: Vec<_> = t.buttons().iter().filter_map(|b| b.input).collect();
+    assert!(steering.contains(&63) && steering.contains(&64), "car steering buttons missing");
+    for input in [63, 64] {
+        let b = t.buttons().into_iter().find(|b| b.input == Some(input)).unwrap();
+        let (x, y) = at(&t, b.at);
+        t.finger_down(input as u64, x, y);
+        assert!(t.take_inputs().contains(&input), "steering input {input} not held");
+        t.finger_up(input as u64);
+    }
     // In a car the pedals stay.
     t.set_context(PlayerContext { phone: true, ..context(Activity::Driving(Driving::Car)) });
     let bits: Vec<u16> = t.buttons().iter().map(|b| b.bits).collect();
