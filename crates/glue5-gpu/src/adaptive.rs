@@ -35,10 +35,8 @@ impl Controller {
         Self::with_caps(initial_cap, initial_cap)
     }
 
-    /// Android starts at a sustainable 45 FPS when the player's ceiling is
-    /// 60, then earns 60 only after ten stable measurement windows. This
-    /// avoids launching a hot, already-overloaded phone straight into a
-    /// 60-FPS target during dense Story Mode scenes.
+    /// Android honours the player's selected target at launch. The controller
+    /// changes it only after sustained measured overload or headroom.
     pub fn new_mobile(initial_cap: u32) -> Self {
         let preferred = normalize_cap(initial_cap);
         // Respect the user's selected target at launch; only sustained measured
@@ -191,11 +189,10 @@ mod tests {
     }
 
     #[test]
-    fn mobile_starts_at_45_and_only_earns_60_after_sustained_headroom() {
+    fn mobile_starts_at_the_selected_target_without_a_forced_45_fps_cap() {
         let mut c = Controller::new_mobile(60);
-        assert_eq!(c.fps_cap(), 45);
-        assert_eq!(feed_budget(&mut c, 599, 22.0, Some(10.0), 1000.0 / 45.0), Decision::Hold { fps_cap: 45 });
-        assert_eq!(feed_budget(&mut c, 1, 22.0, Some(10.0), 1000.0 / 45.0), Decision::RecommendCap { fps_cap: 60 });
+        assert_eq!(c.fps_cap(), 60);
+        assert_eq!(feed_budget(&mut c, 600, 16.0, Some(10.0), 1000.0 / 60.0), Decision::Hold { fps_cap: 60 });
     }
 
     #[test]
@@ -209,6 +206,6 @@ mod tests {
         assert_eq!(Controller::new(0).fps_cap(), 30);
         assert_eq!(Controller::new(44).fps_cap(), 44);
         assert_eq!(Controller::new(120).fps_cap(), 60);
-        assert_eq!(Controller::new_mobile(60).fps_cap(), 45);
+        assert_eq!(Controller::new_mobile(60).fps_cap(), 60);
     }
 }
