@@ -481,7 +481,9 @@ mod tests {
 
         let mut replacement = Vec::new();
         replacement.extend_from_slice(&rpf_archive::RSC7_MAGIC.to_le_bytes());
-        replacement.extend_from_slice(&0x10u32.to_le_bytes());
+        // The RSC7 version byte must agree with the top nibbles of the
+        // system/graphics page flags (2 and 3 respectively).
+        replacement.extend_from_slice(&0x23u32.to_le_bytes());
         replacement.extend_from_slice(&0x20000000u32.to_le_bytes());
         replacement.extend_from_slice(&0x30000000u32.to_le_bytes());
         replacement.extend_from_slice(&vec![0x5Au8; 64]);
