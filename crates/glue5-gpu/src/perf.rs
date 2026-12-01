@@ -116,6 +116,26 @@ pub fn poll_memory_pressure() {
     }
 }
 
+/// Poll Android's PowerManager thermal status file at most once per second.
+static THERMAL_LAST_POLL: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn poll_thermal_status() {
+    #[cfg(target_os = "android")]
+    {
+        let mut last = THERMAL_LAST_POLL.lock().unwrap();
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(Instant::now());
+        if let Some(dir) = std::env::var_os("GLUE5_APP_FILES_DIR") {
+            let path = std::path::PathBuf::from(dir).join("thermal-status");
+            if let Ok(value) = std::fs::read_to_string(path) {
+                set_thermal_status(value.trim().parse::<u8>().ok());
+            }
+        }
+    }
+}
+
 pub(crate) fn memory_pressure() -> bool {
     MEMORY_PRESSURE.load(Ordering::Relaxed)
 }
