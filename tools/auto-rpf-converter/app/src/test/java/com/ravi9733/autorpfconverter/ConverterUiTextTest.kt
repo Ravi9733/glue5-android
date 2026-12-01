@@ -7,7 +7,7 @@ class ConverterUiTextTest {
     @Test
     fun subtitleMatchesCurrentAppVersion() {
         assertTrue(ConverterUiText.SUBTITLE.contains(ConverterUiText.VERSION))
-        assertTrue(ConverterUiText.VERSION == "0.3.18")
+        assertTrue(ConverterUiText.VERSION == "0.3.19")
     }
 
     @Test
