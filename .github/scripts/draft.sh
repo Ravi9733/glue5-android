@@ -71,7 +71,10 @@ fetch() {
     [ -n "$wasm" ] || die "The draft \"$(jq -r .name <<<"$release")\" has several .wasm files: keep one."
 
     mkdir -p "$dir"
-    curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+    # GitHub's release-asset endpoint can intermittently return 5xx.
+    # Retry transient server errors instead of failing an otherwise valid APK build.
+    curl --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 90 \
+        -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
         -o "$dir/game.wasm" "$GITHUB_API_URL/repos/$repo/releases/assets/$wasm"
     sum=$(sha256 "$dir/game.wasm")
     # The supported builds, as the game's build script lists them.
