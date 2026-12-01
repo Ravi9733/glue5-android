@@ -671,6 +671,64 @@ int main() {
     fs::remove(direct_source_path, ignored);
     fs::remove(direct_output_path, ignored);
 
+    // Oversized AWC entries must bypass Rpf::extract in the direct archive path.
+    // The source-backed OPEN writer still preserves the exact stored payload.
+    const fs::path large_awc_keys = fs::temp_directory_path() / "gta-rpf-large-awc-keys";
+    const fs::path large_awc_source_path = fs::temp_directory_path() / "gta-rpf-large-awc-source.rpf";
+    const fs::path large_awc_output_path = fs::temp_directory_path() / "gta-rpf-large-awc-output.rpf";
+    fs::remove_all(large_awc_keys, ignored);
+    fs::remove(large_awc_source_path, ignored);
+    fs::remove(large_awc_output_path, ignored);
+    fs::create_directories(large_awc_keys);
+    std::vector<std::uint8_t> large_awc_payload(8u * 1024u * 1024u + 1u);
+    std::uint32_t awc_random_state = 0xA17C9E31u;
+    for (auto& byte : large_awc_payload) {
+        awc_random_state ^= awc_random_state << 13;
+        awc_random_state ^= awc_random_state >> 17;
+        awc_random_state ^= awc_random_state << 5;
+        byte = static_cast<std::uint8_t>(awc_random_state >> 24);
+    }
+    rk::RpfBuilder large_awc_builder;
+    large_awc_builder.add_binary("audio/oversized.awc", large_awc_payload, false);
+    rk::RpfWriteOptions large_awc_options;
+    large_awc_options.encryption = rk::RpfEncryption::Open;
+    large_awc_options.name = large_awc_source_path.filename().string();
+    large_awc_builder.save(large_awc_source_path.string(), large_awc_options);
+
+    const rk::Rpf large_awc_source = rk::Rpf::open(
+        large_awc_source_path.string(), std::make_shared<rk::RpfKeys>());
+    const int large_awc_source_index = large_awc_source.find("audio/oversized.awc");
+    require(large_awc_source_index >= 0 &&
+            large_awc_source.entries()[static_cast<std::size_t>(large_awc_source_index)].size() == large_awc_payload.size(),
+            "oversized AWC fixture must be stored as an entry larger than the parser cap");
+    const std::string large_awc_report = gta_asset_converter::convert_rpf_archive_to_open_rpf7(
+        large_awc_source_path, large_awc_output_path, large_awc_keys);
+    require(large_awc_report.find("oversized opaque files=1") != std::string::npos &&
+            large_awc_report.find("Supported asset bytes inspected: 0") != std::string::npos &&
+            large_awc_report.find("Other files preserved without format conversion: 1") != std::string::npos,
+            "oversized AWC must be reported as opaque pass-through without logical extraction");
+    const rk::Rpf large_awc_output = rk::Rpf::open(
+        large_awc_output_path.string(), std::make_shared<rk::RpfKeys>());
+    const int large_awc_output_index = large_awc_output.find("audio/oversized.awc");
+    require(large_awc_output_index >= 0 &&
+            large_awc_source.stored_length(large_awc_source_index) ==
+                large_awc_output.stored_length(large_awc_output_index),
+            "oversized AWC output must retain the source stored length");
+    constexpr std::size_t large_awc_compare_chunk = 1024u * 1024u;
+    const std::uint64_t large_awc_stored_length = large_awc_source.stored_length(large_awc_source_index);
+    for (std::uint64_t offset = 0; offset < large_awc_stored_length; offset += large_awc_compare_chunk) {
+        const std::size_t count = static_cast<std::size_t>(
+            std::min<std::uint64_t>(large_awc_compare_chunk, large_awc_stored_length - offset));
+        const auto source_chunk = large_awc_source.read_stored(large_awc_source_index, offset, count);
+        const auto output_chunk = large_awc_output.read_stored(large_awc_output_index, offset, count);
+        require(source_chunk.size() == count && output_chunk.size() == count &&
+                source_chunk == output_chunk,
+                "oversized AWC must survive OPEN RPF7 repacking byte-for-byte");
+    }
+    fs::remove_all(large_awc_keys, ignored);
+    fs::remove(large_awc_source_path, ignored);
+    fs::remove(large_awc_output_path, ignored);
+
     // A YPT with Enhanced-only behaviour must abort the archive conversion before
     // any final output is created; a partial OPEN archive would be misleading.
     const fs::path invalid_ypt_source = fs::temp_directory_path() / "gta-rpf-invalid-ypt-source.rpf";

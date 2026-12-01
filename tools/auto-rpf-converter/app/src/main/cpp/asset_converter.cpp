@@ -856,6 +856,16 @@ void convert_archive_resources(const rk::Rpf& archive,
             if (entry.size() > kDirectMaxEntryBytes) {
                 throw std::runtime_error("binary audio/metadata entry exceeds the 512 MiB safety limit: " + entry.path);
             }
+            // Large AWC packs are deliberately opaque. Check the archive table's
+            // logical size before extraction so a 100s-of-MiB audio pack does not create
+            // an unnecessary full-size buffer just to discover that it exceeds the
+            // parser/PCM validation cap. The source-backed builder preserves it and the
+            // writer reads only its stored entry when producing the OPEN archive.
+            if (extension == "awc" && entry.size() > kMaxAwcInputBytes) {
+                ++stats.assets.awc_oversize_preserved;
+                ++stats.assets.unchanged_other;
+                continue;
+            }
             if (entry.size() > kDirectMaxConvertedResourceBytes - stats.inspected_resource_bytes) {
                 throw std::runtime_error("supported asset inspection exceeds the 512 MiB aggregate memory budget; no output was written");
             }
