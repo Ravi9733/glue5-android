@@ -1030,11 +1030,16 @@ int main() {
     const auto awc_encrypted = rk::write_awc(encrypted_awc_model, audio_keys);
 
     gta_asset_converter::ConversionStats binary_stats;
+    gta_asset_converter::ConversionStats validation_only_stats;
     const auto awc_plain_checked = gta_asset_converter::convert_asset_bytes(
         "awc", awc_plain, binary_stats, no_audio_keys);
     require(awc_plain_checked == awc_plain && binary_stats.validated_awc == 1 &&
             binary_stats.decoded_awc_streams == 1,
             "plain AWC must parse, decode PCM and preserve the original bytes");
+    const auto awc_plain_no_copy = gta_asset_converter::convert_asset_bytes(
+        "awc", awc_plain, validation_only_stats, no_audio_keys, true);
+    require(awc_plain_no_copy.empty() && validation_only_stats.validated_awc == 1,
+            "AWC validation-only mode must parse without allocating a replacement payload");
     bool encrypted_awc_without_key_rejected = false;
     try {
         (void)gta_asset_converter::convert_asset_bytes("awc", awc_encrypted, binary_stats, no_audio_keys);
@@ -1047,6 +1052,9 @@ int main() {
         "awc", awc_encrypted, binary_stats, audio_keys);
     require(awc_encrypted_checked == awc_encrypted && binary_stats.validated_awc == 2,
             "encrypted AWC must decrypt for validation and preserve the exact encrypted source bytes");
+    require(gta_asset_converter::convert_asset_bytes(
+                "awc", awc_encrypted, validation_only_stats, audio_keys, true).empty(),
+            "encrypted AWC validation-only mode must not return a duplicate payload");
 
     rk::AwcFile opaque_awc_model = rk::read_awc(awc_plain, no_audio_keys);
     for (auto& stream : opaque_awc_model.streams) {
@@ -1060,6 +1068,9 @@ int main() {
     require(awc_opaque_checked == awc_opaque && binary_stats.validated_awc == 3 &&
             binary_stats.decoded_awc_streams == 2 && binary_stats.opaque_awc_streams == 1,
             "unsupported AWC codec 7 must be listed as opaque and preserved, never transcoded");
+    require(gta_asset_converter::convert_asset_bytes(
+                "awc", awc_opaque, validation_only_stats, no_audio_keys, true).empty(),
+            "opaque codec 7 validation-only mode must not allocate a replacement payload");
 
     const rk::Rel audio_rel = rk::Rel::make(rk::reltype::Dat54, 1);
     const auto rel_bytes = rk::write_rel(audio_rel);
@@ -1086,6 +1097,9 @@ int main() {
         const auto output = gta_asset_converter::convert_asset_bytes(
             extension, fixture, binary_stats, audio_keys);
         require(output == fixture, (extension + " must be validated and preserved byte-for-byte").c_str());
+        const auto no_copy = gta_asset_converter::convert_asset_bytes(
+            extension, fixture, validation_only_stats, audio_keys, true);
+        require(no_copy.empty(), (extension + " validation-only mode must not copy its payload").c_str());
     };
     require_binary_roundtrip("rel", rel_bytes);
     const std::vector<std::pair<std::string, std::uint32_t>> dat_fixtures = {
@@ -1116,6 +1130,18 @@ int main() {
             binary_stats.validated_nametable == 1 && binary_stats.validated_pso == 5 &&
             binary_stats.validated_rbf == 2,
             "REL/DAT, GXT2, PSO, RBF and nametable counters must report each validated file");
+    require(validation_only_stats.validated_awc == 3 && validation_only_stats.validated_rel == 10 &&
+            validation_only_stats.validated_gxt2 == 1 && validation_only_stats.validated_nametable == 1 &&
+            validation_only_stats.validated_pso == 5 && validation_only_stats.validated_rbf == 2,
+            "validation-only mode must exercise every supported binary validator without payload copies");
+    bool resource_validation_only_rejected = false;
+    try {
+        (void)gta_asset_converter::convert_asset_bytes("ytd", gen9, validation_only_stats, {}, true);
+    } catch (const std::exception&) {
+        resource_validation_only_rejected = true;
+    }
+    require(resource_validation_only_rejected,
+            "validation-only mode must reject RSC7 resource formats rather than suppress conversions");
 
     bool wrong_dat_type_rejected = false;
     try {

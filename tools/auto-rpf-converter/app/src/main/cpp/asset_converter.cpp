@@ -90,11 +90,19 @@ void write_replacement(const fs::path& path, std::span<const std::uint8_t> bytes
 std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
                                               std::span<const std::uint8_t> input,
                                               ConversionStats& stats,
-                                              std::shared_ptr<const rk::RpfKeys> keys) {
+                                              std::shared_ptr<const rk::RpfKeys> keys,
+                                              bool validation_only) {
     const std::string ext = lower(extension);
+    if (validation_only && !is_binary_asset_extension(ext)) {
+        throw std::runtime_error("validation-only mode is restricted to binary audio/metadata formats");
+    }
+    const auto unchanged = [&]() {
+        return validation_only ? std::vector<std::uint8_t>{}
+                               : std::vector<std::uint8_t>(input.begin(), input.end());
+    };
     if (!supported_extension(ext)) {
         ++stats.unchanged_other;
-        return {input.begin(), input.end()};
+        return unchanged();
     }
     if (input.size() > kMaxAssetBytes) throw std::runtime_error(ext + " exceeds the 512 MiB per-asset safety limit");
 
@@ -105,7 +113,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
     if (ext == "awc") {
         if (!rk::is_awc(input)) {
             ++stats.unchanged_other; // e.g. a shader cache that happens to use the .awc suffix
-            return {input.begin(), input.end()};
+            return unchanged();
         }
         const auto active_keys = keys ? keys : std::make_shared<rk::RpfKeys>();
         const rk::AwcFile awc = rk::read_awc(input, active_keys);
@@ -119,7 +127,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             if (sound.decoded()) ++stats.decoded_awc_streams;
             else ++stats.opaque_awc_streams;
         }
-        return {input.begin(), input.end()};
+        return unchanged();
     }
 
     // REL and DAT4/DAT10/DAT15/DAT16/DAT22/DAT54/DAT149/DAT150/DAT151
@@ -136,7 +144,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             throw std::runtime_error("REL parser/writer round trip changed stored bytes");
         }
         ++stats.validated_rel;
-        return {input.begin(), input.end()};
+        return unchanged();
     }
     if (ext == "gxt2") {
         const rk::TextTable table = rk::read_gxt2(input);
@@ -145,7 +153,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             throw std::runtime_error("GXT2 parser/writer round trip changed stored bytes");
         }
         ++stats.validated_gxt2;
-        return {input.begin(), input.end()};
+        return unchanged();
     }
     if (ext == "nametable") {
         const auto names = rk::read_nametable(input);
@@ -154,7 +162,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             throw std::runtime_error("REL nametable round trip changed stored bytes");
         }
         ++stats.validated_nametable;
-        return {input.begin(), input.end()};
+        return unchanged();
     }
     if (is_metadata_container_extension(ext)) {
         if (rk::is_pso(input)) {
@@ -164,7 +172,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
                 throw std::runtime_error("PSO parser/writer round trip changed stored bytes");
             }
             ++stats.validated_pso;
-            return {input.begin(), input.end()};
+            return unchanged();
         }
         if (rk::is_rbf(input)) {
             const rk::RbfNode rbf = rk::read_rbf(input);
@@ -173,12 +181,12 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
                 throw std::runtime_error("RBF parser/writer round trip changed stored bytes");
             }
             ++stats.validated_rbf;
-            return {input.begin(), input.end()};
+            return unchanged();
         }
         // .ymt/.ymf can be other data containers or RSC7 resources. Without a
         // recognized PSIN/RBF0 signature, preserve them but do not call them validated.
         ++stats.unchanged_other;
-        return {input.begin(), input.end()};
+        return unchanged();
     }
 
     const auto resource = rk::rsc::Resource::load(input);
@@ -775,10 +783,9 @@ void convert_archive_resources(const rk::Rpf& archive,
             }
             stats.inspected_resource_bytes += original.size();
             stats.assets.bytes_scanned += original.size();
-            const auto checked = convert_asset_bytes(extension, original, stats.assets, keys);
-            if (checked != original) {
-                throw std::runtime_error("binary validator unexpectedly changed " + entry.path +
-                                         "; only byte-preserving validation is enabled for this format");
+            const auto checked = convert_asset_bytes(extension, original, stats.assets, keys, true);
+            if (!checked.empty()) {
+                throw std::runtime_error("binary validation-only handler returned replacement bytes for " + entry.path);
             }
             continue; // keep the original source-backed entry and its compression
         }
