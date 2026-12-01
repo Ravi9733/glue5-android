@@ -725,8 +725,6 @@ void convert_archive_resources(const rk::Rpf& archive,
         const rk::RpfEntry& entry = archive.entries().at(static_cast<std::size_t>(child_index));
         stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
             stats.largest_builder_entry_bytes, archive.stored_length(child_index));
-        stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
-            stats.largest_builder_entry_bytes, archive.stored_length(child_index));
         const std::string relative = safe_archive_relative_path(entry.path).generic_string();
 
         if (entry.is_directory()) {
@@ -738,9 +736,6 @@ void convert_archive_resources(const rk::Rpf& archive,
 
         if (entry.is_archive()) {
             rk::Rpf child = archive.open_child(child_index);
-            // Nested archives are materialized by RAGEKIT while their parent is saved.
-            stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
-                stats.largest_builder_entry_bytes, child.byte_size());
             // Nested archives are materialized by RAGEKIT while their parent is saved.
             stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
                 stats.largest_builder_entry_bytes, child.byte_size());
