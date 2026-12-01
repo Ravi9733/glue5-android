@@ -190,8 +190,11 @@ fn the_layout_follows_the_player() {
     }
     // In a car the pedals stay.
     t.set_context(PlayerContext { phone: true, ..context(Activity::Driving(Driving::Car)) });
-    let bits: Vec<u16> = t.buttons().iter().map(|b| b.bits).collect();
+    let car_buttons = t.buttons();
+    let bits: Vec<u16> = car_buttons.iter().map(|b| b.bits).collect();
     assert!(bits.contains(&button::R2) && bits.contains(&button::L2) && !bits.contains(&button::NORTH));
+    assert!(car_buttons.iter().any(|b| b.input == Some(63)));
+    assert!(car_buttons.iter().any(|b| b.input == Some(64)));
     // Enter only next to a vehicle.
     t.set_context(PlayerContext { vehicle_near: false, ..context(Activity::OnFoot) });
     assert!(t.buttons().iter().all(|b| b.bits != button::NORTH));
