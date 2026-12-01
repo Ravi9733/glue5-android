@@ -244,6 +244,10 @@ static CAR: &[Action] = &[
     action("Exit", "ref-exit", button::NORTH, At::RightBottom(178.0, 226.0), 30.0),
     with_phone(action("H.brake", "ref-handbrake", button::R1, At::RightBottom(76.0, 270.0), 30.0)),
     action("Horn", "ref-horn", button::L3, At::RightBottom(280.0, 52.0), 28.0),
+    // Dedicated steering taps use GTA V's vehicle-only left/right controls.
+    // They sit on the left thumb side, clear of the movement stick.
+    does(63, action("Steer left", "left", 0, At::LeftBottom(60.0, 100.0), 22.0)),
+    does(64, action("Steer right", "right", 0, At::LeftBottom(145.0, 100.0), 22.0)),
     RADIO,
     SWITCH,
     action("Behind", "behind", button::R3, LEFT_3, 28.0),
