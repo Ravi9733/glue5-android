@@ -122,14 +122,12 @@ pub unsafe extern "C" fn wasm_module_int_js(env: *mut Env, name: u64, default: u
             // Online, the network's threads run (bit 2).
             if rt().config.online.is_some() { videos | 2 } else { videos }
         }
+        None if name == "gameResourceMB" && low => default.min(768),
         None => default,
     };
-    // Keep the engine's configured streaming heap on phones in both Low Memory
-    // states. Clamping it to 768 MiB evicts world assets too early while driving,
-    // which can show white/missing textures during fast traversal. The budget
-    // still caps growth at the configured value to avoid unbounded heap expansion.
-    let phone = cfg!(any(target_os = "ios", target_os = "android", target_os = "tvos"));
-    if name == "gameResourceMB" && (low || phone) {
+    // Keep the original resource heap cap limited to Low Memory mode.
+    // Normal graphics mode should not get an extra resource-heap budget.
+    if name == "gameResourceMB" && low {
         crate::memory::budget_resource_heap(value);
     }
     value
