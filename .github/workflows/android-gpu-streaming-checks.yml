@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 concurrency:
   group: android-gpu-streaming-${{ github.ref }}
   cancel-in-progress: true
@@ -29,6 +32,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch game.wasm from the private draft release
+        run: |
+          game="$RUNNER_TEMP/game"
+          .github/scripts/draft.sh fetch "$game"
+          echo "GLUE5_GAME_DIR=$game" >> "$GITHUB_ENV"
       - name: Prepare patched Rust third-party sources
         run: bash .mise/tasks/setup
       - uses: dtolnay/rust-toolchain@stable
