@@ -1,0 +1,58 @@
+name: DLC RPF preflight tests
+
+on:
+  push:
+    branches:
+      - dlc-rpf-preflight-ci
+    paths:
+      - ".github/workflows/dlc-rpf-preflight-ci.yml"
+      - "crates/glue5-mods/src/vehicle_manager.rs"
+      - "crates/glue5-runtime/src/vfs.rs"
+      - "crates/rpf-archive/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Prepare third-party Rust sources and host tools
+        run: bash .mise/tasks/setup
+
+      - name: Fetch the exact game.wasm build
+        run: |
+          game="$RUNNER_TEMP/game"
+          .github/scripts/draft.sh fetch "$game"
+          echo "GLUE5_GAME_DIR=$game" >> "$GITHUB_ENV"
+          sha256sum "$game"/*/game.wasm "$game/game.wasm" 2>/dev/null || true
+
+      - uses: jdx/mise-action@v2
+        with:
+          version: 2026.7.5
+          install: true
+          install_args: rust cmake java gradle cargo:cargo-ndk
+          cache_key_prefix: mise-dlc-rpf-tests
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: true
+
+      - name: Test DLC RPF structure and metadata validation
+        run: cargo test -p glue5-mods --lib vehicle_manager::tests -- --nocapture
+
+      - name: Test merged PC-data DLC directory enumeration
+        run: cargo test -p glue5-runtime vfs::tests::pc_data_is_case_insensitive_fallback_and_read_only -- --nocapture
