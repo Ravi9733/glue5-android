@@ -29,6 +29,8 @@ int main() {
             "payload working-set accounting must reject unsigned overflow");
     require(!gta_asset_converter::conversion_working_set_fits(100, 101, 0, 0, 200),
             "payload working-set accounting must reject an impossible largest-entry value");
+    require(gta_asset_converter::conversion_working_set_fits(100, 150, 0, 0, 300),
+            "payload working-set accounting must include source-backed entries larger than retained converted bytes");
 
     require(rk::rsc::game_of("ydr", 154) == rk::Game::Enhanced, "YDR version 154 must be recognized as Gen9");
     require(rk::rsc::game_of("ydr", 159) == rk::Game::Enhanced, "YDR version 159 must be recognized as Gen9");

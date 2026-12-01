@@ -819,8 +819,6 @@ void convert_archive_resources(const rk::Rpf& archive,
             stats.retained_converted_bytes += converted.size();
             stats.largest_builder_entry_bytes =
                 std::max<std::uint64_t>(stats.largest_builder_entry_bytes, converted.size());
-            stats.largest_builder_entry_bytes =
-                std::max<std::uint64_t>(stats.largest_builder_entry_bytes, converted.size());
             builder.add_file(relative, std::move(converted));
             const int expected_version = legacy_version(extension);
             if (expected_version <= 0) {
