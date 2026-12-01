@@ -73,6 +73,12 @@ pub struct Settings {
     /// macOS and iOS 26): twice the frames shown, half a frame more of
     /// latency.
     pub frame_generation: bool,
+    /// Enables live frame-time analysis and bottleneck recommendations.
+    pub smart_performance: bool,
+    /// Lets the analyser apply sustained FPS-cap recommendations automatically.
+    pub smart_auto_fps: bool,
+    /// One-time Android migration enabling the Smart Performance analyser.
+    pub android_smart_performance_applied: bool,
     /// The performance overlay over the game, and how the application's
     /// own shows.
     pub overlay: PerfOverlay,
@@ -277,6 +283,9 @@ impl Default for Settings {
             upscaler: Upscaling::MetalFx,
             sharpness: 0.5,
             frame_generation: false,
+            smart_performance: false,
+            smart_auto_fps: false,
+            android_smart_performance_applied: false,
             overlay: PerfOverlay::Off,
             overlay_detail: OverlayDetail::Standard,
             overlay_corner: Corner::TopLeft,
@@ -416,6 +425,15 @@ impl Settings {
         if !settings.android_comfort_touch_layout_applied {
             settings.button_tiki_layout = true;
             settings.android_comfort_touch_layout_applied = true;
+        }
+        // Enable live performance analysis once on Android. Keep automatic
+        // FPS changes opt-in so the controller cannot surprise the player
+        // with a sudden lower cap during a mission.
+        #[cfg(target_os = "android")]
+        if !settings.android_smart_performance_applied {
+            settings.smart_performance = true;
+            settings.smart_auto_fps = false;
+            settings.android_smart_performance_applied = true;
         }
         // Apply the persisted Vulkan choice before the GPU backend creates
         // its first Vulkan entry. The Android activity sets the paths, but
