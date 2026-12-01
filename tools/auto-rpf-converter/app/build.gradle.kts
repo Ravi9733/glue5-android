@@ -13,8 +13,8 @@ android {
         applicationId = "com.ravi9733.autorpconverter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.3.18"
+        versionCode = 22
+        versionName = "0.3.19"
         ndk { abiFilters += setOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
