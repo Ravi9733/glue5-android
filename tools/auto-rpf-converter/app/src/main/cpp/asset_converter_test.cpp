@@ -1,5 +1,6 @@
 #include "asset_converter.h"
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1071,6 +1072,28 @@ int main() {
     require(gta_asset_converter::convert_asset_bytes(
                 "awc", awc_opaque, validation_only_stats, no_audio_keys, true).empty(),
             "opaque codec 7 validation-only mode must not allocate a replacement payload");
+    rk::AwcFile oversized_awc_model = rk::read_awc(awc_plain, no_audio_keys);
+    const std::uint32_t excessive_samples = (128u * 1024u * 1024u) / 2u + 1u;
+    bool oversized_format_found = false;
+    for (auto& stream : oversized_awc_model.streams) {
+        for (auto& chunk : stream.chunks) {
+            if (chunk.type == rk::awc_chunk::Format && chunk.data.size() >= 4) {
+                std::memcpy(chunk.data.data(), &excessive_samples, sizeof(excessive_samples));
+                oversized_format_found = true;
+            }
+        }
+    }
+    require(oversized_format_found, "synthetic AWC must contain a format chunk for the sample-count guard test");
+    const auto oversized_awc = rk::write_awc(oversized_awc_model, no_audio_keys);
+    bool excessive_awc_pcm_rejected = false;
+    try {
+        (void)gta_asset_converter::convert_asset_bytes(
+            "awc", oversized_awc, validation_only_stats, no_audio_keys, true);
+    } catch (const std::exception&) {
+        excessive_awc_pcm_rejected = true;
+    }
+    require(excessive_awc_pcm_rejected,
+            "AWC sample counts that would exceed the PCM expansion budget must be rejected before decoding");
 
     const rk::Rel audio_rel = rk::Rel::make(rk::reltype::Dat54, 1);
     const auto rel_bytes = rk::write_rel(audio_rel);
@@ -1134,6 +1157,8 @@ int main() {
             validation_only_stats.validated_gxt2 == 1 && validation_only_stats.validated_nametable == 1 &&
             validation_only_stats.validated_pso == 5 && validation_only_stats.validated_rbf == 2,
             "validation-only mode must exercise every supported binary validator without payload copies");
+    require(validation_only_stats.decoded_awc_bytes == 4096,
+            "AWC PCM accounting must include decoded PCM and exclude opaque codec 7");
     bool resource_validation_only_rejected = false;
     try {
         (void)gta_asset_converter::convert_asset_bytes("ytd", gen9, validation_only_stats, {}, true);

@@ -30,6 +30,7 @@ struct ConversionStats {
     std::size_t validated_ynv = 0;
     std::size_t validated_awc = 0;
     std::size_t decoded_awc_streams = 0;
+    std::uint64_t decoded_awc_bytes = 0;
     std::size_t opaque_awc_streams = 0;
     std::size_t validated_rel = 0;
     std::size_t validated_gxt2 = 0;

@@ -1,6 +1,7 @@
 #include "asset_converter.h"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -15,6 +16,11 @@ namespace gta_asset_converter {
 namespace fs = std::filesystem;
 namespace {
 constexpr std::uint64_t kMaxAssetBytes = 512ull * 1024ull * 1024ull;
+constexpr std::uint64_t kMaxAwcInputBytes = 64ull * 1024ull * 1024ull;
+constexpr std::uint64_t kMaxAwcDecodedPcmBytes = 128ull * 1024ull * 1024ull;
+constexpr std::uint64_t kMaxTotalAwcDecodedPcmBytes = 256ull * 1024ull * 1024ull;
+constexpr std::uint32_t kMaxAwcChannels = 64;
+constexpr std::uint32_t kMaxAwcBlocks = 100'000;
 constexpr std::uint64_t kMaxTotalBytes = 8ull * 1024ull * 1024ull * 1024ull;
 constexpr std::size_t kMaxFiles = 1'000'000;
 std::string lower(std::string value) {
@@ -111,22 +117,92 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
     // an exact stored-byte round trip before preserving the original archive entry.
     // Other codecs, including Enhanced codec 7, remain opaque and are never transcoded.
     if (ext == "awc") {
+        if (input.size() > kMaxAwcInputBytes) {
+            throw std::runtime_error("AWC input exceeds the 64 MiB per-file validation limit");
+        }
         if (!rk::is_awc(input)) {
             ++stats.unchanged_other; // e.g. a shader cache that happens to use the .awc suffix
             return unchanged();
         }
         const auto active_keys = keys ? keys : std::make_shared<rk::RpfKeys>();
         const rk::AwcFile awc = rk::read_awc(input, active_keys);
+
+        // Preflight PCM expansion from the AWC format chunks before awc_decode allocates
+        // sample vectors. This rejects forged sample counts and pathological channel/block
+        // tables before they can turn a small archive entry into an unbounded allocation.
+        std::uint64_t estimated_pcm_bytes = 0;
+        const auto account_samples = [&](std::uint32_t samples, std::uint8_t codec) {
+            if (codec != 0 && codec != 4) return; // unsupported codecs stay opaque
+            const std::uint64_t bytes = static_cast<std::uint64_t>(samples) * sizeof(std::int16_t);
+            if (bytes > kMaxAwcDecodedPcmBytes - estimated_pcm_bytes) {
+                throw std::runtime_error("AWC decoded PCM estimate exceeds the 128 MiB per-file limit");
+            }
+            estimated_pcm_bytes += bytes;
+        };
+        for (const rk::AwcStream& stream : awc.streams) {
+            const rk::AwcChunk* data = stream.chunk(rk::awc_chunk::Data);
+            if (!data) continue;
+            const rk::AwcChunk* stream_format = stream.chunk(rk::awc_chunk::StreamFormat);
+            if (stream_format && awc.multi_channel()) {
+                if (stream_format->data.size() < 12) {
+                    throw std::runtime_error("AWC multi-channel stream format is shorter than its header");
+                }
+                std::uint32_t blocks = 0, block_size = 0, channels = 0;
+                std::memcpy(&blocks, stream_format->data.data(), sizeof(blocks));
+                std::memcpy(&block_size, stream_format->data.data() + 4, sizeof(block_size));
+                std::memcpy(&channels, stream_format->data.data() + 8, sizeof(channels));
+                if (channels > kMaxAwcChannels ||
+                    12ull + static_cast<std::uint64_t>(channels) * 16ull > stream_format->data.size()) {
+                    throw std::runtime_error("AWC multi-channel stream has an invalid or excessive channel count");
+                }
+                if (blocks > kMaxAwcBlocks ||
+                    (blocks > 0 && (channels == 0 || block_size == 0 ||
+                     static_cast<std::uint64_t>(block_size) < static_cast<std::uint64_t>(channels) * 24ull))) {
+                    throw std::runtime_error("AWC multi-channel stream has an invalid block count or block size");
+                }
+                for (std::uint32_t channel = 0; channel < channels; ++channel) {
+                    const std::uint8_t* info = stream_format->data.data() + 12 + channel * 16;
+                    std::uint32_t samples = 0;
+                    std::memcpy(&samples, info + 4, sizeof(samples));
+                    account_samples(samples, info[12]);
+                }
+            } else {
+                const rk::AwcChunk* format = stream.chunk(rk::awc_chunk::Format);
+                if (!format || format->data.size() < 20) continue;
+                std::uint32_t samples = 0;
+                std::memcpy(&samples, format->data.data(), sizeof(samples));
+                account_samples(samples, format->data[19]);
+            }
+        }
+        if (estimated_pcm_bytes > kMaxTotalAwcDecodedPcmBytes - stats.decoded_awc_bytes) {
+            throw std::runtime_error("AWC decoded PCM work exceeds the 256 MiB aggregate limit");
+        }
+
         const auto sounds = rk::awc_decode(awc, active_keys);
+        std::uint64_t actual_pcm_bytes = 0;
+        for (const auto& sound : sounds) {
+            if (sound.decoded()) {
+                ++stats.decoded_awc_streams;
+                const std::uint64_t bytes = static_cast<std::uint64_t>(sound.pcm.size()) * sizeof(std::int16_t);
+                if (bytes > kMaxAwcDecodedPcmBytes - actual_pcm_bytes) {
+                    throw std::runtime_error("AWC decoder output exceeded the 128 MiB per-file PCM limit");
+                }
+                actual_pcm_bytes += bytes;
+            } else {
+                ++stats.opaque_awc_streams;
+            }
+        }
+        if (actual_pcm_bytes > estimated_pcm_bytes ||
+            actual_pcm_bytes > kMaxTotalAwcDecodedPcmBytes - stats.decoded_awc_bytes) {
+            throw std::runtime_error("AWC decoder output exceeded its preflight PCM budget");
+        }
+        stats.decoded_awc_bytes += actual_pcm_bytes;
+
         const auto roundtrip = rk::write_awc(awc, active_keys);
         if (roundtrip.size() != input.size() || !std::equal(roundtrip.begin(), roundtrip.end(), input.begin())) {
             throw std::runtime_error("AWC parser/writer round trip changed stored bytes; refusing to repack it");
         }
         ++stats.validated_awc;
-        for (const auto& sound : sounds) {
-            if (sound.decoded()) ++stats.decoded_awc_streams;
-            else ++stats.opaque_awc_streams;
-        }
         return unchanged();
     }
 
@@ -411,6 +487,7 @@ std::string convert_directory(const fs::path& root) {
            ", YNV=" + std::to_string(stats.validated_ynv) + "\n"
            "Audio/metadata validated and preserved: AWC=" + std::to_string(stats.validated_awc) +
            " (decoded streams=" + std::to_string(stats.decoded_awc_streams) +
+           ", decoded PCM bytes=" + std::to_string(stats.decoded_awc_bytes) +
            ", opaque codecs=" + std::to_string(stats.opaque_awc_streams) +
            "), REL/DAT=" + std::to_string(stats.validated_rel) +
            ", GXT2=" + std::to_string(stats.validated_gxt2) +
@@ -1028,6 +1105,7 @@ std::string convert_rpf_archive_to_open_rpf7(const fs::path& source_path,
                ", YTYP=" + std::to_string(stats.assets.validated_ytyp) + "\n"
                "Audio/metadata validated and preserved: AWC=" + std::to_string(stats.assets.validated_awc) +
                " (decoded streams=" + std::to_string(stats.assets.decoded_awc_streams) +
+               ", decoded PCM bytes=" + std::to_string(stats.assets.decoded_awc_bytes) +
                ", opaque codecs=" + std::to_string(stats.assets.opaque_awc_streams) +
                "), REL/DAT=" + std::to_string(stats.assets.validated_rel) +
                ", GXT2=" + std::to_string(stats.assets.validated_gxt2) +
