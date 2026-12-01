@@ -11,6 +11,7 @@
 //! UI shows before the game starts, and the renderer takes the same device
 //! and window over when it does.
 
+mod adaptive;
 mod bc;
 mod done;
 mod draw;

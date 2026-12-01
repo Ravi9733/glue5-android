@@ -54,6 +54,8 @@ pub struct Settings {
     pub android_high_graphics_profile_applied: bool,
     /// One-time Android tuning to reduce CPU-heavy traffic and pedestrian load.
     pub android_smooth_world_profile_applied: bool,
+    /// One-time migration to the more reachable two-column phone touch layout.
+    pub android_comfort_touch_layout_applied: bool,
     /// The game's resolution as a fraction of the window's, per side (the
     /// back buffer follows the window). Chosen for the screen at the first
     /// start ([`Settings::for_screen`]).
@@ -71,6 +73,12 @@ pub struct Settings {
     /// macOS and iOS 26): twice the frames shown, half a frame more of
     /// latency.
     pub frame_generation: bool,
+    /// Enables live frame-time analysis and bottleneck recommendations.
+    pub smart_performance: bool,
+    /// Lets the analyser apply sustained FPS-cap recommendations automatically.
+    pub smart_auto_fps: bool,
+    /// One-time Android migration enabling the Smart Performance analyser.
+    pub android_smart_performance_applied: bool,
     /// The performance overlay over the game, and how the application's
     /// own shows.
     pub overlay: PerfOverlay,
@@ -267,6 +275,7 @@ impl Default for Settings {
             android_performance_profile_v5_applied: false,
             android_high_graphics_profile_applied: false,
             android_smooth_world_profile_applied: false,
+            android_comfort_touch_layout_applied: false,
             render_scale: None,
             vsync: true,
             // Phones hold a steady 60 for longer than they hold 120 (heat).
@@ -274,14 +283,17 @@ impl Default for Settings {
             upscaler: Upscaling::MetalFx,
             sharpness: 0.5,
             frame_generation: false,
+            smart_performance: false,
+            smart_auto_fps: false,
+            android_smart_performance_applied: false,
             overlay: PerfOverlay::Off,
             overlay_detail: OverlayDetail::Standard,
             overlay_corner: Corner::TopLeft,
             touch: TouchMode::Auto,
             button_tiki_layout: false,
             touch_layout: HashMap::new(),
-            touch_opacity: 0.6,
-            touch_size: 1.0,
+            touch_opacity: 0.68,
+            touch_size: 1.05,
             touch_camera: 1.0,
             touch_aim: TouchAim::LockOn,
             haptics: true,
@@ -407,6 +419,22 @@ impl Settings {
             settings.upscaler = Upscaling::Bicubic;
             settings.android_performance_profile_v5_applied = true;
         }
+        // Give existing Android installs the more reachable two-column touch
+        // layout once. The marker preserves any later player choice.
+        #[cfg(target_os = "android")]
+        if !settings.android_comfort_touch_layout_applied {
+            settings.button_tiki_layout = true;
+            settings.android_comfort_touch_layout_applied = true;
+        }
+        // Enable live performance analysis once on Android. Keep automatic
+        // FPS changes opt-in so the controller cannot surprise the player
+        // with a sudden lower cap during a mission.
+        #[cfg(target_os = "android")]
+        if !settings.android_smart_performance_applied {
+            settings.smart_performance = true;
+            settings.smart_auto_fps = false;
+            settings.android_smart_performance_applied = true;
+        }
         // Apply the persisted Vulkan choice before the GPU backend creates
         // its first Vulkan entry. The Android activity sets the paths, but
         // the Rust Settings selection must also be propagated to the loader.
@@ -420,19 +448,10 @@ impl Settings {
                 },
             );
         }
-        // Locked smooth-play profile: 30 FPS everywhere, 50% render scale,
-        // Bicubic reconstruction only, with VSync enabled. Apply after all
-        // one-time migrations so older profiles cannot restore 40/60 FPS.
-        settings.max_fps = 30;
-        settings.render_scale = Some(0.50);
-        settings.upscaler = Upscaling::Bicubic;
-        settings.frame_generation = false;
-        #[cfg(target_os = "android")]
-        {
-            // Never leave an old low-memory preset active on the Android build.
-            settings.low_memory = false;
-            settings.mods = true;
-        }
+        // Do not force a performance preset on every launch. The one-time
+        // Android migrations above provide a conservative first-run profile;
+        // after that, the player's saved graphics and frame-pacing choices
+        // must remain intact across restarts.
         settings
     }
 
@@ -504,6 +523,35 @@ mod tests {
         assert_eq!(Settings::load(&dir).overlay, PerfOverlay::MetalHud);
         std::fs::write(dir.join("glue5.json"), r#"{"metal_hud": false}"#).unwrap();
         assert_eq!(Settings::load(&dir).overlay, PerfOverlay::Off);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saved_performance_settings_are_not_overridden_on_load() {
+        let dir = std::env::temp_dir().join(format!("glue5-settings-performance-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("glue5.json"),
+            r#"{
+                "android_performance_profile_applied": true,
+                "android_performance_profile_v2_applied": true,
+                "android_performance_profile_v3_applied": true,
+                "android_performance_profile_v4_applied": true,
+                "android_high_quality_profile_applied": true,
+                "android_balanced_performance_profile_applied": true,
+                "android_performance_profile_v5_applied": true,
+                "max_fps": 45,
+                "render_scale": 0.8,
+                "upscaler": "bicubic",
+                "frame_generation": true
+            }"#,
+        ).unwrap();
+
+        let settings = Settings::load(&dir);
+        assert_eq!(settings.max_fps, 45);
+        assert_eq!(settings.render_scale, Some(0.8));
+        assert_eq!(settings.upscaler, Upscaling::Bicubic);
+        assert!(settings.frame_generation);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

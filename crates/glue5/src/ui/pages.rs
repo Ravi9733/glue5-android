@@ -945,8 +945,7 @@ fn settings_items(
                     settings.render_scale = Some(0.50);
                     settings.upscaler = Upscaling::Bicubic;
                     settings.sharpness = 0.35;
-                    settings.max_fps = 30;
-                    settings.vsync = true;
+                            settings.vsync = true;
                     settings.frame_generation = false;
                 } else {
                     settings.render_scale = Some(0.50);
@@ -978,6 +977,20 @@ fn settings_items(
             setting(ui, "VSync", Control::Toggle, None, |ui| {
                 toggle(ui, &mut settings.vsync)
             });
+            setting(
+                ui,
+                "Smart Performance (AI Assist)",
+                Control::Toggle,
+                Some("Measures live frame pacing and shows whether the game is GPU-bound or renderer-bound. It does not lower graphics quality."),
+                |ui| toggle(ui, &mut settings.smart_performance),
+            );
+            setting(
+                ui,
+                "Automatic FPS pacing (AI)",
+                Control::Toggle,
+                Some("Optional: applies only sustained FPS-cap recommendations. It never changes resolution, textures, shaders or Bicubic."),
+                |ui| toggle(ui, &mut settings.smart_auto_fps),
+            );
             setting(
                 ui,
                 "Mods & Trainer",
