@@ -40,6 +40,7 @@ public class Glue5Activity extends SDLActivity {
     private static final int REQUEST_STUNT_MAPS = 47115;
     private static native String applyOivArchiveNative(String archivePath, String archiveXml,
             String contentRoot, String outputPath, String keysDir);
+    private static native String inspectDlcArchiveNative(String archivePath);
     private final Handler turnipHandler = new Handler(Looper.getMainLooper());
     private boolean turnipPickerOpen = false;
     private boolean graphicsPickerOpen = false;
@@ -368,8 +369,8 @@ public class Glue5Activity extends SDLActivity {
                 if ("rpf_dlc".equals(format)) {
                     File installedDlc = installVehicleDlcPackage(destination, id);
                     writeVehiclePackageStatus(status, "complete",
-                            "Verified ZIP saved and DLC staged at " + installedDlc.getAbsolutePath()
-                                    + ". Restart Glue 5 to let GTA V mount the DLC.");
+                            "GTA V RPF7 preflight passed; DLC staged at " + installedDlc.getAbsolutePath()
+                                    + ". Restart Glue 5 to let the native DLC manager scan it.");
                 } else {
                     writeVehiclePackageStatus(status, "complete",
                             "Verified ZIP saved: " + destination.getAbsolutePath()
@@ -518,6 +519,11 @@ public class Glue5Activity extends SDLActivity {
                 File mainRpf = new File(stagingRoot, "dlc.rpf");
                 if (!archiveFound || !mainRpf.isFile() || mainRpf.length() == 0) {
                     throw new Exception("DLC archive was not extracted to the package root");
+                }
+                String rpfValidation = inspectDlcArchiveNative(mainRpf.getAbsolutePath());
+                if (rpfValidation == null || !rpfValidation.startsWith("OK:")) {
+                    throw new Exception(rpfValidation == null ? "DLC RPF preflight did not return a result"
+                            : rpfValidation.startsWith("ERROR:") ? rpfValidation.substring(6) : rpfValidation);
                 }
                 if (destination.exists() || !staging.renameTo(destination)) {
                     throw new Exception("Cannot atomically publish DLC folder; existing content was not overwritten");

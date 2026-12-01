@@ -95,6 +95,9 @@ jobs:
           install_args: rust cmake java gradle cargo:cargo-ndk
           cache_key_prefix: mise-turnip-android
 
+      - name: Test native DLC RPF preflight
+        run: cargo test -p glue5-mods --lib vehicle_manager::tests -- --nocapture
+
       - name: Prepare Android SDK
         run: |
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"

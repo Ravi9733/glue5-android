@@ -225,6 +225,150 @@ fn build_native_mount_plan(
     }))
 }
 
+
+/// Validate a GTA V DLC's root RPF before it is exposed to the engine's
+/// update:/x64/dlcpacks scanner. Encrypted TOCs cannot be checked without the
+/// matching GTA V keys, so they are rejected rather than passed to native code
+/// unverified.
+pub fn validate_dlc_archive(path: &Path) -> Result<String, String> {
+    use rpf_archive::{RpfArchive, RpfEncryption, RpfEntryKind, RpfVersion, RPF7_MAGIC};
+
+    const MAX_RPF_BYTES: u64 = 512 * 1024 * 1024;
+    const MAX_RPF_ENTRIES: usize = 500_000;
+    const MAX_RPF_NAMES_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_XML_BYTES: usize = 2 * 1024 * 1024;
+
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("cannot inspect DLC RPF: {e}"))?;
+    if !metadata.is_file() || metadata.len() < 16 || metadata.len() > MAX_RPF_BYTES {
+        return Err("DLC archive must be a regular GTA V RPF7 file between 16 bytes and 512 MiB".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read DLC RPF: {e}"))?;
+    let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    if magic != RPF7_MAGIC {
+        return Err(format!("unsupported DLC archive magic 0x{magic:08x}; this loader accepts GTA V RPF7 only"));
+    }
+
+    let encryption_raw = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+    let encryption = match encryption_raw {
+        0x0000_0000 => "NONE",
+        0x4E45_504F => "OPEN",
+        0x0FFF_FFF9 => return Err("AES-encrypted DLC RPF cannot be safely verified without matching GTA V keys; archive was not installed".into()),
+        0x0FEF_FFFF => return Err("NG-encrypted DLC RPF cannot be safely verified without matching GTA V keys; archive was not installed".into()),
+        other => return Err(format!("unknown RPF7 encryption marker 0x{other:08x}; archive was not installed")),
+    };
+
+    let entry_count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let names_length = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if entry_count == 0 || entry_count > MAX_RPF_ENTRIES {
+        return Err(format!("RPF7 entry count {entry_count} is outside the safe limit"));
+    }
+    if names_length > MAX_RPF_NAMES_BYTES {
+        return Err("RPF7 name table exceeds the 64 MiB validation limit".into());
+    }
+    let entries_bytes = entry_count.checked_mul(16)
+        .ok_or("RPF7 entry table size overflow")?;
+    let toc_end = 16usize.checked_add(entries_bytes)
+        .and_then(|n| n.checked_add(names_length))
+        .ok_or("RPF7 table size overflow")?;
+    if toc_end > bytes.len() {
+        return Err("RPF7 entry/name tables extend beyond the archive".into());
+    }
+    let first_data_block = toc_end.checked_add(511)
+        .ok_or("RPF7 data alignment overflow")? & !511usize;
+
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("dlc.rpf");
+    let archive = RpfArchive::parse(&bytes, name, None)
+        .map_err(|e| format!("RPF7 table is invalid: {e:#}"))?;
+    if archive.version != RpfVersion::V7 || archive.entries.len() != entry_count {
+        return Err("RPF7 table parser did not resolve every declared entry".into());
+    }
+    if !matches!(archive.entries.first().map(|e| &e.kind), Some(RpfEntryKind::Directory { .. })) {
+        return Err("RPF7 root entry is not a directory".into());
+    }
+
+    for (index, entry) in archive.entries.iter().enumerate() {
+        if index != 0 {
+            let name = entry.name.as_str();
+            if name.is_empty() || name == "." || name == ".."
+                || name.contains('/') || name.contains('\\')
+                || name.chars().any(char::is_control)
+            {
+                return Err(format!("RPF7 entry {index} has an invalid name"));
+            }
+        }
+        match &entry.kind {
+            RpfEntryKind::Directory { entries_index, entries_count } => {
+                let end = (*entries_index as usize).checked_add(*entries_count as usize)
+                    .ok_or_else(|| format!("RPF7 directory range overflow at entry {index}"))?;
+                if end > entry_count {
+                    return Err(format!("RPF7 directory range exceeds the table at entry {index}"));
+                }
+            }
+            RpfEntryKind::BinaryFile { file_offset, file_size, uncompressed_size, .. } => {
+                let stored = if *file_size > 0 { *file_size as usize } else { *uncompressed_size as usize };
+                if stored > 0 {
+                    let start = (*file_offset as usize).checked_mul(512)
+                        .ok_or_else(|| format!("RPF7 file offset overflow at entry {index}"))?;
+                    let end = start.checked_add(stored)
+                        .ok_or_else(|| format!("RPF7 file size overflow at entry {index}"))?;
+                    if start < first_data_block || end > bytes.len() {
+                        return Err(format!("RPF7 file data is outside the archive at entry {index}"));
+                    }
+                }
+            }
+            RpfEntryKind::ResourceFile { file_offset, file_size, .. } => {
+                let stored = *file_size as usize;
+                if stored < 16 {
+                    return Err(format!("RPF7 resource is smaller than its resource header at entry {index}"));
+                }
+                let start = (*file_offset as usize).checked_mul(512)
+                    .ok_or_else(|| format!("RPF7 resource offset overflow at entry {index}"))?;
+                let end = start.checked_add(stored)
+                    .ok_or_else(|| format!("RPF7 resource size overflow at entry {index}"))?;
+                if start < first_data_block || end > bytes.len() {
+                    return Err(format!("RPF7 resource data is outside the archive at entry {index}"));
+                }
+            }
+        }
+    }
+
+    let setup = archive.entries.iter()
+        .find(|e| e.is_file() && e.name_lower == "setup2.xml")
+        .ok_or("DLC RPF is missing setup2.xml")?;
+    let content = archive.entries.iter()
+        .find(|e| e.is_file() && e.name_lower == "content.xml")
+        .ok_or("DLC RPF is missing content.xml")?;
+
+    let setup_bytes = archive.extract_entry(&bytes, setup, None)
+        .map_err(|e| format!("cannot read DLC setup2.xml: {e:#}"))?;
+    if setup_bytes.len() > MAX_XML_BYTES {
+        return Err("DLC setup2.xml exceeds the 2 MiB validation limit".into());
+    }
+    let setup_text = std::str::from_utf8(
+        setup_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&setup_bytes)
+    ).map_err(|_| "DLC setup2.xml is not UTF-8")?;
+    let setup_doc = roxmltree::Document::parse(setup_text)
+        .map_err(|e| format!("DLC setup2.xml is invalid XML: {e}"))?;
+    if setup_doc.root_element().tag_name().name() != "SSetupData" {
+        return Err("DLC setup2.xml has an unexpected root element".into());
+    }
+
+    let content_bytes = archive.extract_entry(&bytes, content, None)
+        .map_err(|e| format!("cannot read DLC content.xml: {e:#}"))?;
+    if content_bytes.len() > MAX_XML_BYTES {
+        return Err("DLC content.xml exceeds the 2 MiB validation limit".into());
+    }
+    let content_text = std::str::from_utf8(
+        content_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&content_bytes)
+    ).map_err(|_| "DLC content.xml is not UTF-8")?;
+    roxmltree::Document::parse(content_text)
+        .map_err(|e| format!("DLC content.xml is invalid XML: {e}"))?;
+
+    Ok(format!("RPF7 {encryption}, {entry_count} entries; setup2.xml and content.xml verified"))
+}
+
+
 fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("cannot open downloaded package: {e}"))?;
     let mut hash = Sha256::new();
@@ -253,6 +397,41 @@ mod tests {
     use super::*;
     use crate::vehicle_hub::VehiclePackage;
 
+
+
+    #[test]
+    fn validates_open_gta_v_rpf7_before_runtime_mount() {
+        use rpf_archive::{RpfBuilder, RpfEncryption};
+        let root = std::env::temp_dir().join(format!("glue5-dlc-rpf-check-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("dlc.rpf");
+        let mut builder = RpfBuilder::new(RpfEncryption::Open);
+        builder.add_file("setup2.xml", br#"<SSetupData><order value="1"/></SSetupData>"#.to_vec());
+        builder.add_file("content.xml", br#"<CDataFileMgr__ContentsOfDataFileXml/>"#.to_vec());
+        std::fs::write(&path, builder.build(None).unwrap()).unwrap();
+        let report = validate_dlc_archive(&path).unwrap();
+        assert!(report.contains("RPF7 OPEN"));
+        assert!(report.contains("setup2.xml and content.xml verified"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_encrypted_and_non_rpf7_archives_before_mount() {
+        use rpf_archive::{RpfBuilder, RpfEncryption};
+        let root = std::env::temp_dir().join(format!("glue5-dlc-rpf-reject-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("dlc.rpf");
+        let mut builder = RpfBuilder::new(RpfEncryption::Open);
+        builder.add_file("setup2.xml", br#"<SSetupData/>"#.to_vec());
+        builder.add_file("content.xml", br#"<CDataFileMgr__ContentsOfDataFileXml/>"#.to_vec());
+        let mut bytes = builder.build(None).unwrap();
+        bytes[12..16].copy_from_slice(&0x0FFF_FFF9u32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(validate_dlc_archive(&path).unwrap_err().contains("AES-encrypted"));
+        std::fs::write(&path, b"not an RPF archive").unwrap();
+        assert!(validate_dlc_archive(&path).unwrap_err().contains("RPF7"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn native_mount_plan_contains_only_safe_relative_rpf_paths() {
