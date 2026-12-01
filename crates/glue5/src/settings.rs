@@ -54,6 +54,8 @@ pub struct Settings {
     pub android_high_graphics_profile_applied: bool,
     /// One-time Android tuning to reduce CPU-heavy traffic and pedestrian load.
     pub android_smooth_world_profile_applied: bool,
+    /// One-time migration to the more reachable two-column phone touch layout.
+    pub android_comfort_touch_layout_applied: bool,
     /// The game's resolution as a fraction of the window's, per side (the
     /// back buffer follows the window). Chosen for the screen at the first
     /// start ([`Settings::for_screen`]).
@@ -267,6 +269,7 @@ impl Default for Settings {
             android_performance_profile_v5_applied: false,
             android_high_graphics_profile_applied: false,
             android_smooth_world_profile_applied: false,
+            android_comfort_touch_layout_applied: false,
             render_scale: None,
             vsync: true,
             // Phones hold a steady 60 for longer than they hold 120 (heat).
@@ -406,6 +409,13 @@ impl Settings {
             settings.render_scale = Some(0.50);
             settings.upscaler = Upscaling::Bicubic;
             settings.android_performance_profile_v5_applied = true;
+        }
+        // Give existing Android installs the more reachable two-column touch
+        // layout once. The marker preserves any later player choice.
+        #[cfg(target_os = "android")]
+        if !settings.android_comfort_touch_layout_applied {
+            settings.button_tiki_layout = true;
+            settings.android_comfort_touch_layout_applied = true;
         }
         // Apply the persisted Vulkan choice before the GPU backend creates
         // its first Vulkan entry. The Android activity sets the paths, but
