@@ -18,6 +18,7 @@ on:
       - android-frame-pacing-tune
       - turnip-import-native-wiring
       - ai-performance-engine-foundation
+      - native-android-stability
     paths-ignore:
       - .github/workflows/build.yml
 
