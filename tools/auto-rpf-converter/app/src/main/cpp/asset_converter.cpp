@@ -16,10 +16,10 @@ namespace gta_asset_converter {
 namespace fs = std::filesystem;
 namespace {
 constexpr std::uint64_t kMaxAssetBytes = 512ull * 1024ull * 1024ull;
-constexpr std::uint64_t kMaxAwcInputBytes = 64ull * 1024ull * 1024ull;
-constexpr std::uint64_t kMaxAwcDecodedPcmBytes = 128ull * 1024ull * 1024ull;
-constexpr std::uint64_t kMaxTotalAwcDecodedPcmBytes = 256ull * 1024ull * 1024ull;
-constexpr std::uint32_t kMaxAwcChannels = 64;
+constexpr std::uint64_t kMaxAwcInputBytes = 8ull * 1024ull * 1024ull;
+constexpr std::uint64_t kMaxAwcDecodedPcmBytes = 32ull * 1024ull * 1024ull;
+constexpr std::uint64_t kMaxTotalAwcDecodedPcmBytes = 64ull * 1024ull * 1024ull;
+constexpr std::uint32_t kMaxAwcChannels = 32;
 constexpr std::uint32_t kMaxAwcBlocks = 100'000;
 constexpr std::uint64_t kMaxTotalBytes = 8ull * 1024ull * 1024ull * 1024ull;
 constexpr std::size_t kMaxFiles = 1'000'000;
@@ -118,7 +118,11 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
     // Other codecs, including Enhanced codec 7, remain opaque and are never transcoded.
     if (ext == "awc") {
         if (input.size() > kMaxAwcInputBytes) {
-            throw std::runtime_error("AWC input exceeds the 64 MiB per-file validation limit");
+            // AWC is not transcoded. Large packs stay source-backed and opaque rather
+            // than allowing a parser/decoder to allocate large chunk and PCM vectors.
+            ++stats.awc_oversize_preserved;
+            ++stats.unchanged_other;
+            return unchanged();
         }
         if (!rk::is_awc(input)) {
             ++stats.unchanged_other; // e.g. a shader cache that happens to use the .awc suffix
@@ -135,7 +139,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             if (codec != 0 && codec != 4) return; // unsupported codecs stay opaque
             const std::uint64_t bytes = static_cast<std::uint64_t>(samples) * sizeof(std::int16_t);
             if (bytes > kMaxAwcDecodedPcmBytes - estimated_pcm_bytes) {
-                throw std::runtime_error("AWC decoded PCM estimate exceeds the 128 MiB per-file limit");
+                throw std::runtime_error("AWC decoded PCM estimate exceeds the 32 MiB per-file limit");
             }
             estimated_pcm_bytes += bytes;
         };
@@ -175,7 +179,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
             }
         }
         if (estimated_pcm_bytes > kMaxTotalAwcDecodedPcmBytes - stats.decoded_awc_bytes) {
-            throw std::runtime_error("AWC decoded PCM work exceeds the 256 MiB aggregate limit");
+            throw std::runtime_error("AWC decoded PCM work exceeds the 64 MiB aggregate limit");
         }
 
         const auto sounds = rk::awc_decode(awc, active_keys);
@@ -185,7 +189,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
                 ++stats.decoded_awc_streams;
                 const std::uint64_t bytes = static_cast<std::uint64_t>(sound.pcm.size()) * sizeof(std::int16_t);
                 if (bytes > kMaxAwcDecodedPcmBytes - actual_pcm_bytes) {
-                    throw std::runtime_error("AWC decoder output exceeded the 128 MiB per-file PCM limit");
+                    throw std::runtime_error("AWC decoder output exceeded the 32 MiB per-file PCM limit");
                 }
                 actual_pcm_bytes += bytes;
             } else {
@@ -488,6 +492,7 @@ std::string convert_directory(const fs::path& root) {
            "Audio/metadata validated and preserved: AWC=" + std::to_string(stats.validated_awc) +
            " (decoded streams=" + std::to_string(stats.decoded_awc_streams) +
            ", decoded PCM bytes=" + std::to_string(stats.decoded_awc_bytes) +
+           ", oversized opaque files=" + std::to_string(stats.awc_oversize_preserved) +
            ", opaque codecs=" + std::to_string(stats.opaque_awc_streams) +
            "), REL/DAT=" + std::to_string(stats.validated_rel) +
            ", GXT2=" + std::to_string(stats.validated_gxt2) +
@@ -1106,6 +1111,7 @@ std::string convert_rpf_archive_to_open_rpf7(const fs::path& source_path,
                "Audio/metadata validated and preserved: AWC=" + std::to_string(stats.assets.validated_awc) +
                " (decoded streams=" + std::to_string(stats.assets.decoded_awc_streams) +
                ", decoded PCM bytes=" + std::to_string(stats.assets.decoded_awc_bytes) +
+               ", oversized opaque files=" + std::to_string(stats.assets.awc_oversize_preserved) +
                ", opaque codecs=" + std::to_string(stats.assets.opaque_awc_streams) +
                "), REL/DAT=" + std::to_string(stats.assets.validated_rel) +
                ", GXT2=" + std::to_string(stats.assets.validated_gxt2) +

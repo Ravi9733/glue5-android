@@ -15,6 +15,7 @@ class ConverterUiTextTest {
         assertTrue(ConverterUiText.WELCOME.contains("Gen9 YTD/YDR/YDD/YFT/YPT resources are converted"))
         assertTrue(ConverterUiText.WELCOME.contains("parser-validated and preserved byte-for-byte"))
         assertTrue(ConverterUiText.WELCOME.contains("AWC codec 7"))
+        assertTrue(ConverterUiText.WELCOME.contains("larger AWC files are opaque-preserved"))
         assertTrue(ConverterUiText.WELCOME.contains("not counted as converted"))
         assertTrue(ConverterUiText.WELCOME.contains("game.wasm"))
     }
