@@ -2,6 +2,11 @@ name: Export private game WASM for DLC loader inspection
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - native-android-stability
+    paths:
+      - .github/workflows/export-game-wasm-inspection.yml
 
 permissions:
   contents: read
