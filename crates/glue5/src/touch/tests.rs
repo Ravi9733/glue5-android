@@ -117,6 +117,7 @@ fn a_tap_lifting_before_the_pad_is_read_presses_once() {
 fn touch_layouts_fit_without_overlapping() {
     for (screen, [l, top, r, b]) in SCREENS {
         let mut t = Touch::new();
+        t.set_button_tiki_layout(true);
         let safe = Rect::from_min_max(pos2(l, top), pos2(screen.x - r, screen.y - b));
         t.layout(screen, safe, 1.0);
         let cases = ACTIVITIES.into_iter().flat_map(|a| [(a, false, false, false), (a, true, false, false)]);
