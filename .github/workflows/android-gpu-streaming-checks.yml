@@ -17,7 +17,8 @@ on:
       - "Cargo.lock"
 
 permissions:
-  contents: read
+  # The workflow fetches game.wasm from the private draft release.
+  contents: write
 
 env:
   GH_TOKEN: ${{ github.token }}
