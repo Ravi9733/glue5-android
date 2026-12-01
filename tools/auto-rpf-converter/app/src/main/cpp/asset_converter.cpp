@@ -313,7 +313,7 @@ std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension,
 }
 
 bool conversion_working_set_fits(std::uint64_t retained_bytes,
-                                 std::uint64_t largest_retained_entry_bytes,
+                                 std::uint64_t largest_builder_entry_bytes,
                                  std::uint64_t current_input_bytes,
                                  std::uint64_t current_output_bytes,
                                  std::uint64_t limit_bytes) noexcept {
@@ -646,6 +646,8 @@ void preflight_archive_directory(const rk::Rpf& archive,
         }
 
         const rk::RpfEntry& entry = archive.entries().at(static_cast<std::size_t>(child_index));
+        stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
+            stats.largest_builder_entry_bytes, archive.stored_length(child_index));
         const std::string relative = safe_archive_relative_path(entry.path).generic_string();
         if (!paths.insert(lower(relative)).second) {
             throw std::runtime_error("duplicate case-insensitive RPF path rejected: " + entry.path);
@@ -707,7 +709,7 @@ struct DirectArchiveConversionStats {
     ConversionStats assets;
     std::uint64_t inspected_resource_bytes = 0;
     std::uint64_t retained_converted_bytes = 0;
-    std::uint64_t largest_retained_conversion_bytes = 0;
+    std::uint64_t largest_builder_entry_bytes = 0;
     std::size_t nested_rebuilt = 0;
     std::size_t verified_binary_payloads = 0;
     std::size_t verified_resource_streams = 0;
@@ -734,6 +736,9 @@ void convert_archive_resources(const rk::Rpf& archive,
 
         if (entry.is_archive()) {
             rk::Rpf child = archive.open_child(child_index);
+            // Nested archives are materialized by RAGEKIT while their parent is saved.
+            stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
+                stats.largest_builder_entry_bytes, child.byte_size());
             rk::RpfBuilder* child_builder = builder.nested(relative);
             if (child_builder == nullptr) {
                 throw std::runtime_error("RAGEKIT did not expose the nested archive builder for " + entry.path);
@@ -804,7 +809,7 @@ void convert_archive_resources(const rk::Rpf& archive,
             !std::equal(converted.begin(), converted.end(), original.begin());
         if (changed) {
             if (!conversion_working_set_fits(stats.retained_converted_bytes,
-                                             stats.largest_retained_conversion_bytes,
+                                             stats.largest_builder_entry_bytes,
                                              original.size(), converted.size(),
                                              kDirectMaxLivePayloadBytes)) {
                 throw std::runtime_error("converted payload buffers would exceed the 384 MiB live working-set limit; no output was written: " + entry.path);

@@ -42,7 +42,7 @@ struct ConversionStats {
 std::vector<std::uint8_t> convert_asset_bytes(const std::string& extension, std::span<const std::uint8_t> input, ConversionStats& stats, std::shared_ptr<const rk::RpfKeys> keys = {});
 // Bounds retained builder payloads, the current input/output pair, and one save-time entry copy.
 bool conversion_working_set_fits(std::uint64_t retained_bytes,
-                                 std::uint64_t largest_retained_entry_bytes,
+                                 std::uint64_t largest_builder_entry_bytes,
                                  std::uint64_t current_input_bytes,
                                  std::uint64_t current_output_bytes,
                                  std::uint64_t limit_bytes) noexcept;
