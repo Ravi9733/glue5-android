@@ -318,13 +318,13 @@ bool conversion_working_set_fits(std::uint64_t retained_bytes,
                                  std::uint64_t current_output_bytes,
                                  std::uint64_t limit_bytes) noexcept {
     // Subtraction checks avoid unsigned overflow on untrusted archive sizes.
-    if (retained_bytes > limit_bytes || largest_retained_entry_bytes > retained_bytes) return false;
+    if (retained_bytes > limit_bytes) return false;
     const std::uint64_t remaining = limit_bytes - retained_bytes;
     if (current_input_bytes > remaining) return false;
     const std::uint64_t after_input = remaining - current_input_bytes;
     if (current_output_bytes > after_input) return false;
     const std::uint64_t next_retained = retained_bytes + current_output_bytes;
-    const std::uint64_t next_largest = std::max(largest_retained_entry_bytes, current_output_bytes);
+    const std::uint64_t next_largest = std::max(largest_builder_entry_bytes, current_output_bytes);
     // RpfBuilder::save() prepares one retained entry into a second buffer at a time.
     return next_largest <= limit_bytes - next_retained;
 }
@@ -725,6 +725,8 @@ void convert_archive_resources(const rk::Rpf& archive,
                                const std::shared_ptr<const rk::RpfKeys>& keys) {
     for (int child_index : archive.children(directory_index)) {
         const rk::RpfEntry& entry = archive.entries().at(static_cast<std::size_t>(child_index));
+        stats.largest_builder_entry_bytes = std::max<std::uint64_t>(
+            stats.largest_builder_entry_bytes, archive.stored_length(child_index));
         const std::string relative = safe_archive_relative_path(entry.path).generic_string();
 
         if (entry.is_directory()) {
@@ -815,8 +817,10 @@ void convert_archive_resources(const rk::Rpf& archive,
                 throw std::runtime_error("converted payload buffers would exceed the 384 MiB live working-set limit; no output was written: " + entry.path);
             }
             stats.retained_converted_bytes += converted.size();
-            stats.largest_retained_conversion_bytes =
-                std::max<std::uint64_t>(stats.largest_retained_conversion_bytes, converted.size());
+            stats.largest_builder_entry_bytes =
+                std::max<std::uint64_t>(stats.largest_builder_entry_bytes, converted.size());
+            stats.largest_builder_entry_bytes =
+                std::max<std::uint64_t>(stats.largest_builder_entry_bytes, converted.size());
             builder.add_file(relative, std::move(converted));
             const int expected_version = legacy_version(extension);
             if (expected_version <= 0) {
@@ -1035,7 +1039,7 @@ std::string convert_rpf_archive_to_open_rpf7(const fs::path& source_path,
                "Pass-through payloads verified byte-for-byte: binary=" + std::to_string(stats.verified_binary_payloads) +
                ", resource streams=" + std::to_string(stats.verified_resource_streams) + "\n"
                "Converted payload buffers retained: " + std::to_string(stats.retained_converted_bytes) +
-               " bytes; largest entry: " + std::to_string(stats.largest_retained_conversion_bytes) +
+               " bytes; largest entry: " + std::to_string(stats.largest_builder_entry_bytes) +
                "; live buffer budget: 402653184 bytes (384 MiB)\n"
                "Encrypted binary payloads not directly compared after decryption: " +
                std::to_string(stats.encrypted_binary_payloads_not_compared) + "\n"
