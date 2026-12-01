@@ -1073,7 +1073,7 @@ int main() {
                 "awc", awc_opaque, validation_only_stats, no_audio_keys, true).empty(),
             "opaque codec 7 validation-only mode must not allocate a replacement payload");
     rk::AwcFile oversized_awc_model = rk::read_awc(awc_plain, no_audio_keys);
-    const std::uint32_t excessive_samples = (128u * 1024u * 1024u) / 2u + 1u;
+    const std::uint32_t excessive_samples = (32u * 1024u * 1024u) / 2u + 1u;
     bool oversized_format_found = false;
     for (auto& stream : oversized_awc_model.streams) {
         for (auto& chunk : stream.chunks) {
@@ -1094,6 +1094,13 @@ int main() {
     }
     require(excessive_awc_pcm_rejected,
             "AWC sample counts that would exceed the PCM expansion budget must be rejected before decoding");
+    gta_asset_converter::ConversionStats oversized_awc_stats;
+    std::vector<std::uint8_t> large_awc_blob(8u * 1024u * 1024u + 1u, 0xA5);
+    const auto large_awc_preserved = gta_asset_converter::convert_asset_bytes(
+        "awc", large_awc_blob, oversized_awc_stats, no_audio_keys, true);
+    require(large_awc_preserved.empty() && oversized_awc_stats.awc_oversize_preserved == 1 &&
+            oversized_awc_stats.validated_awc == 0,
+            "AWC files above the parser size cap must remain opaque and source-backed, not be decoded");
 
     const rk::Rel audio_rel = rk::Rel::make(rk::reltype::Dat54, 1);
     const auto rel_bytes = rk::write_rel(audio_rel);
