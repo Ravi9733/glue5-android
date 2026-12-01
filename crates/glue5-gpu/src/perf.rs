@@ -92,6 +92,30 @@ pub fn set_memory_pressure(pressure: bool) {
     MEMORY_PRESSURE.store(pressure, Ordering::Relaxed);
 }
 
+/// Poll Android's available RAM at most once per second. Under pressure, the
+/// upload staging pool retains less mapped memory for reuse.
+static MEMORY_LAST_POLL: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn poll_memory_pressure() {
+    #[cfg(target_os = "android")]
+    {
+        let mut last = MEMORY_LAST_POLL.lock().unwrap();
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(Instant::now());
+        if let Ok(info) = std::fs::read_to_string("/proc/meminfo") {
+            if let Some(kb) = info.lines().find_map(|line| {
+                line.strip_prefix("MemAvailable:")
+                    .and_then(|value| value.split_whitespace().next())
+                    .and_then(|value| value.parse::<u64>().ok())
+            }) {
+                set_memory_pressure(kb < 768 * 1024);
+            }
+        }
+    }
+}
+
 pub(crate) fn memory_pressure() -> bool {
     MEMORY_PRESSURE.load(Ordering::Relaxed)
 }
