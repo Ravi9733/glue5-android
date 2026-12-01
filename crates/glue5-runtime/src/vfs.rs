@@ -9,7 +9,7 @@
 //!
 //! Errors are WASI errno values, which is what Emscripten's libc expects.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -69,7 +69,7 @@ enum Node {
     Stdout,
     Stderr,
     File(File),
-    Dir(PathBuf),
+    Dir(Vec<PathBuf>),
     Null,
     Random,
 }
@@ -200,6 +200,32 @@ impl Vfs {
         Ok(Host { path: self.scratch.join(path.trim_start_matches('/')), read_only: false })
     }
 
+    /// Directories from the optional PC-data tree are merged with the game
+    /// tree. This matters when the base game already has an empty
+    /// update/x64/dlcpacks directory: DLCs in the PC fallback must still be
+    /// visible to the engine's native recursive DLC scanner.
+    fn directory_paths(&self, engine_path: &str, primary: &Path) -> Vec<PathBuf> {
+        let mut paths = vec![primary.to_path_buf()];
+        let normalized = normalize(engine_path);
+        if normalized != "/game" && !normalized.starts_with("/game/") {
+            return paths;
+        }
+        let Some(pc) = &self.pc_data else { return paths };
+        let fallback = if normalized == "/game" {
+            pc.clone()
+        } else {
+            let rel = normalized.trim_start_matches("/game/");
+            let Some(real) = self.pc_index.get(&rel.to_ascii_lowercase()) else {
+                return paths;
+            };
+            pc.join(real)
+        };
+        if fallback.is_dir() && fallback != primary {
+            paths.push(fallback);
+        }
+        paths
+    }
+
     /// Joins a path given relative to `dirfd` (`AT_FDCWD` = -100; cwd is `/`).
     pub fn at(&self, dirfd: i32, path: &str) -> Result<String, Errno> {
         if path.starts_with('/') {
@@ -223,7 +249,7 @@ impl Vfs {
                 if write {
                     return Err(errno::ISDIR);
                 }
-                Node::Dir(host.path)
+                Node::Dir(self.directory_paths(path, &host.path))
             }
             Ok(_) if flags & oflag::DIRECTORY != 0 => return Err(errno::NOTDIR),
             Ok(_) if flags & oflag::CREAT != 0 && flags & oflag::EXCL != 0 => return Err(errno::EXIST),
@@ -382,7 +408,10 @@ impl Vfs {
         let open = self.get(fd)?;
         match &open.node {
             Node::File(f) => Ok(stat_of(&f.metadata().map_err(io_errno)?)),
-            Node::Dir(p) => Ok(stat_of(&fs::metadata(p).map_err(io_errno)?)),
+            Node::Dir(paths) => {
+                let path = paths.first().ok_or(errno::BADF)?;
+                Ok(stat_of(&fs::metadata(path).map_err(io_errno)?))
+            },
             _ => Ok(Stat { ino: fd as u64, ..DEVICE_STAT }),
         }
     }
@@ -426,14 +455,21 @@ impl Vfs {
     /// each); returns the bytes written.
     pub fn getdents(&self, fd: i32, buf: &mut [u8]) -> Result<usize, Errno> {
         let open = self.get(fd)?;
-        let Node::Dir(path) = &open.node else { return Err(errno::NOTDIR) };
+        let Node::Dir(paths) = &open.node else { return Err(errno::NOTDIR) };
         let mut dir = open.dir.lock().unwrap();
         if dir.entries.is_none() {
             let mut list = vec![(".".to_string(), 4), ("..".to_string(), 4)];
-            for entry in fs::read_dir(path).map_err(io_errno)? {
-                let entry = entry.map_err(io_errno)?;
-                let kind = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) { 4 } else { 8 };
-                list.push((entry.file_name().to_string_lossy().into_owned(), kind));
+            let mut seen = HashSet::new();
+            for path in paths {
+                for entry in fs::read_dir(path).map_err(io_errno)? {
+                    let entry = entry.map_err(io_errno)?;
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !seen.insert(name.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let kind = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) { 4 } else { 8 };
+                    list.push((name, kind));
+                }
             }
             dir.entries = Some(list);
         }
@@ -604,9 +640,13 @@ fn pc_data_is_case_insensitive_fallback_and_read_only() {
     let pc = dir.join("GTAV_PC");
     fs::create_dir_all(&game).unwrap();
     fs::create_dir_all(&pc.join("X64")).unwrap();
+    fs::create_dir_all(game.join("update/x64/dlcpacks/base")).unwrap();
+    fs::create_dir_all(pc.join("update/x64/dlcpacks/community")).unwrap();
     fs::write(game.join("shared.dat"), b"wasm").unwrap();
     fs::write(pc.join("shared.dat"), b"pc").unwrap();
     fs::write(pc.join("X64/PC_ONLY.DAT"), b"pc-only").unwrap();
+    fs::write(game.join("update/x64/dlcpacks/base/dlc.rpf"), b"base").unwrap();
+    fs::write(pc.join("update/x64/dlcpacks/community/dlc.rpf"), b"community").unwrap();
 
     let previous = std::env::var_os("GLUE5_PC_DATA_DIR");
     unsafe { std::env::set_var("GLUE5_PC_DATA_DIR", &pc); }
@@ -624,6 +664,29 @@ fn pc_data_is_case_insensitive_fallback_and_read_only() {
     let count = vfs.read(fd, &mut contents, None).unwrap();
     assert_eq!(&contents[..count], b"pc-only");
     assert_eq!(vfs.open("/game/x64/pc_only.dat", oflag::WRONLY), Err(errno::ROFS));
+
+    // The base game may already contain this directory. Its entries and the
+    // PC fallback's DLC folders must be visible together to the DLC scanner.
+    let dlc_dir = vfs.open("/game/update/x64/dlcpacks", 0).unwrap();
+    let mut dir_bytes = vec![0u8; DIRENT_SIZE * 16];
+    let written = vfs.getdents(dlc_dir, &mut dir_bytes).unwrap();
+    let names: Vec<String> = dir_bytes[..written].chunks_exact(DIRENT_SIZE).map(|record| {
+        let bytes = &record[19..];
+        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    }).collect();
+    assert!(names.iter().any(|name| name == "base"));
+    assert!(names.iter().any(|name| name == "community"));
+    vfs.close(dlc_dir).unwrap();
+
+    assert_eq!(
+        vfs.resolve("/game/update/x64/dlcpacks/community/dlc.rpf").unwrap().path,
+        pc.join("update/x64/dlcpacks/community/dlc.rpf")
+    );
+    assert_eq!(
+        vfs.resolve("/game/update/x64/dlcpacks/base/dlc.rpf").unwrap().path,
+        game.join("update/x64/dlcpacks/base/dlc.rpf")
+    );
 
     match previous {
         Some(value) => unsafe { std::env::set_var("GLUE5_PC_DATA_DIR", value); },
