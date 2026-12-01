@@ -648,6 +648,7 @@ impl App {
         self.presentation.set_metal_hud(self.settings.overlay == PerfOverlay::MetalHud);
         // Run the frame-time analyser independently of the visible HUD.
         glue5_gpu::perf::poll_memory_pressure();
+        glue5_gpu::perf::poll_thermal_status();
         glue5_gpu::perf::set_smart_performance(
             self.settings.smart_performance,
             self.settings.max_fps,
