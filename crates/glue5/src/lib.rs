@@ -119,3 +119,27 @@ pub extern "system" fn Java_local_glue5_Glue5Activity_applyOivArchiveNative<'loc
         .map(|value| value.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
+
+
+/// Validate a downloaded GTA V DLC RPF before Java publishes it into the
+/// read-only PC-data fallback scanned by the game's native DLC manager.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_local_glue5_Glue5Activity_inspectDlcArchiveNative<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    archive_path: jni::objects::JString<'local>,
+) -> jni::sys::jstring {
+    let result = (|| -> anyhow::Result<String> {
+        let archive_path: String = env.get_string(&archive_path)?.into();
+        let report = glue5_mods::vehicle_manager::validate_dlc_archive(
+            std::path::Path::new(&archive_path)
+        ).map_err(anyhow::Error::msg)?;
+        Ok(format!("OK:{report}"))
+    })()
+    .unwrap_or_else(|error| format!("ERROR:{error:#}"));
+
+    env.new_string(result)
+        .map(|value| value.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}

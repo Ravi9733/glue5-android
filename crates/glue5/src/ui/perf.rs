@@ -77,6 +77,8 @@ struct Threads {
     /// The engine's main thread's share.
     main: Option<f32>,
     footprint: Option<u64>,
+    /// System memory available to the process (Android MemAvailable).
+    available: Option<u64>,
 }
 
 impl Threads {
@@ -107,7 +109,9 @@ impl Threads {
         self.busiest = shares;
         self.last = last;
         self.at = Some(now);
-        self.footprint = glue5_runtime::memory::footprint().0;
+        let (footprint, available) = glue5_runtime::memory::footprint();
+        self.footprint = footprint;
+        self.available = available;
     }
 }
 
@@ -185,7 +189,7 @@ impl PerfHud {
         let (w, h) = status.window;
         let scaled = status.back_buffer.filter(|&b| b != (w, h));
         if full {
-            height += 7.0 + ROW * threads as f32 + 7.0 + ROW * (3 + scaled.is_some() as usize) as f32;
+            height += 7.0 + ROW * threads as f32 + 7.0 + ROW * (4 + scaled.is_some() as usize) as f32;
         }
         let rect = place(safe, settings.overlay_corner, vec2(width, height));
         painter.rect_filled(rect, 6.0, BACKGROUND);
@@ -273,6 +277,12 @@ impl PerfHud {
             None => format!("gpu {}", gb(f.gpu_bytes)),
         };
         row(y, "mem", memory, TEXT);
+        y += ROW;
+        if let Some(available) = self.threads.available {
+            let available_mb = available >> 20;
+            let color = if available_mb < 512 { BAD } else if available_mb < 1024 { SLOW } else { GOOD };
+            row(y, "system RAM free", format!("{available_mb} MiB"), color);
+        }
         rect
     }
 }

@@ -74,9 +74,14 @@ mod tests {
         let mut budget = DecodeBudget::new(usize::MAX);
         assert_eq!(budget.try_reserve(usize::MAX), Some(()));
         assert_eq!(budget.try_reserve(1), None);
-        assert!(!budget.release(1));
-        assert_eq!(budget.reserved(), usize::MAX);
-        assert!(budget.release(usize::MAX));
+        // Releasing one byte from a full reservation is valid.
+        assert!(budget.release(1));
+        assert_eq!(budget.reserved(), usize::MAX - 1);
+        // Releasing more than remains must be rejected without mutation.
+        assert!(!budget.release(usize::MAX));
+        assert_eq!(budget.reserved(), usize::MAX - 1);
+        assert!(budget.release(usize::MAX - 1));
         assert_eq!(budget.reserved(), 0);
+        assert!(!budget.release(1));
     }
 }
