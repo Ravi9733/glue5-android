@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::done::{Staging, StagingPool, Work};
@@ -19,9 +19,84 @@ use crate::done::{Staging, StagingPool, Work};
 pub const FRAMES: usize = 120;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// Android PowerManager thermal status (0..6); 255 means unavailable.
+static THERMAL_STATUS: AtomicU8 = AtomicU8::new(255);
+static MEMORY_PRESSURE: AtomicBool = AtomicBool::new(false);
 static LIVE: Mutex<Live> = Mutex::new(Live::new());
+static SMART: Mutex<SmartState> = Mutex::new(SmartState::new());
 
-/// The overlay's figures.
+struct SmartState {
+    enabled: bool,
+    auto_apply: bool,
+    target_fps: u32,
+    controller: Option<crate::adaptive::Controller>,
+    recommendation: Option<u32>,
+    bottleneck: Option<&'static str>,
+}
+
+impl SmartState {
+    const fn new() -> Self {
+        Self { enabled: false, auto_apply: false, target_fps: 60, controller: None, recommendation: None, bottleneck: None }
+    }
+}
+
+/// Enables the opt-in adaptive analyser and sets the player's current FPS target.
+/// A zero target means uncapped; the analyser conservatively uses 60 as its baseline.
+pub fn set_smart_performance(enabled: bool, target_fps: u32, auto_apply: bool) {
+    let target = if target_fps == 0 { 60 } else { target_fps.clamp(30, 60) };
+    let mut smart = SMART.lock().unwrap();
+    if !enabled {
+        smart.enabled = false;
+        smart.auto_apply = false;
+        smart.controller = None;
+        smart.recommendation = None;
+        smart.bottleneck = None;
+        return;
+    }
+    if !smart.enabled || smart.target_fps != target {
+        smart.controller = Some(if cfg!(target_os = "android") {
+            crate::adaptive::Controller::new_mobile(target)
+        } else {
+            crate::adaptive::Controller::new(target)
+        });
+        smart.recommendation = None;
+        smart.bottleneck = None;
+    }
+    smart.enabled = true;
+    smart.auto_apply = auto_apply;
+    smart.target_fps = target;
+}
+
+/// Current live cap selected by the analyser, only when automatic pacing is
+/// explicitly enabled. This is applied to presentation pacing, not persisted
+/// back into the user's preferred max_fps setting.
+pub fn effective_fps_cap() -> Option<u32> {
+    let smart = SMART.lock().unwrap();
+    if !smart.enabled || !smart.auto_apply { return None; }
+    let mut cap = smart.controller.as_ref().map_or(smart.target_fps, |controller| controller.fps_cap());
+    match THERMAL_STATUS.load(Ordering::Relaxed) {
+        4..=6 => cap = cap.min(30), // critical / emergency / shutdown warning
+        3 => cap = cap.min(45),     // severe
+        _ => {}
+    }
+    Some(cap)
+}
+
+/// Receives Android PowerManager thermal status. 255 clears unavailable data.
+pub fn set_thermal_status(status: Option<u8>) {
+    THERMAL_STATUS.store(status.map_or(255, |value| value.min(6)), Ordering::Relaxed);
+}
+
+/// Enables tighter cache limits when Android reports critically low free RAM.
+pub fn set_memory_pressure(pressure: bool) {
+    MEMORY_PRESSURE.store(pressure, Ordering::Relaxed);
+}
+
+pub(crate) fn memory_pressure() -> bool {
+    MEMORY_PRESSURE.load(Ordering::Relaxed)
+}
+
+/// The overlay's figures and optional Smart Performance recommendation.
 #[derive(Clone, Default)]
 pub struct Snapshot {
     /// Present-to-present intervals, in milliseconds, oldest first.
@@ -36,6 +111,12 @@ pub struct Snapshot {
     pub submits: u32,
     /// What the renderer holds in textures and buffers, in bytes.
     pub gpu_bytes: u64,
+    /// Whether the opt-in Smart Performance analyser is active.
+    pub smart_enabled: bool,
+    /// Suggested cap, when sustained measurements justify a change.
+    pub smart_recommended_cap: Option<u32>,
+    /// Conservative diagnosis from measured renderer/GPU time; advisory only.
+    pub smart_bottleneck: Option<&'static str>,
 }
 
 struct Live {
@@ -83,6 +164,7 @@ pub(crate) fn on() -> bool {
 
 pub fn snapshot() -> Snapshot {
     let live = LIVE.lock().unwrap();
+    let smart = SMART.lock().unwrap();
     Snapshot {
         frame_ms: live.frame_ms.iter().copied().collect(),
         render_ms: live.render_ms.iter().copied().collect(),
@@ -91,6 +173,9 @@ pub fn snapshot() -> Snapshot {
         passes: live.counts.1,
         submits: live.counts.2,
         gpu_bytes: live.gpu_bytes,
+        smart_enabled: smart.enabled,
+        smart_recommended_cap: smart.recommendation,
+        smart_bottleneck: smart.bottleneck,
     }
 }
 
@@ -115,6 +200,34 @@ impl Mark {
     pub(crate) fn frame(&mut self, ms: f32, draws: u64, passes: u64, busy: Duration, epoch: u64) -> bool {
         let mut live = LIVE.lock().unwrap();
         push(&mut live.frame_ms, ms);
+        {
+            let mut smart = SMART.lock().unwrap();
+            if smart.enabled {
+                // Judge the live frame against the cap currently in force,
+                // not the aspirational ceiling. A stable 45-FPS fallback must
+                // not be misclassified as overloaded against a 60-FPS budget.
+                let budget_fps = smart.controller.as_ref().map_or(smart.target_fps, |controller| controller.fps_cap());
+                let budget_ms = 1000.0 / budget_fps as f32;
+                let render_ms = live.render_ms.back().copied();
+                let gpu_ms = live.gpu_ms.back().copied();
+                smart.bottleneck = match (render_ms, gpu_ms) {
+                    (Some(render), Some(gpu)) if gpu >= budget_ms * 0.80 && gpu >= render => Some("GPU-bound"),
+                    (Some(render), Some(gpu)) if render >= budget_ms * 0.80 => Some("renderer-bound"),
+                    (Some(render), None) if render >= budget_ms * 0.80 => Some("renderer-bound"),
+                    (Some(_), Some(_)) if ms > budget_ms * 1.12 => Some("frame-pacing"),
+                    (Some(_), None) if ms > budget_ms * 1.12 => Some("frame-pacing"),
+                    (Some(_), Some(_)) => Some("headroom"),
+                    _ => None,
+                };
+                if let Some(controller) = smart.controller.as_mut() {
+                    if let crate::adaptive::Decision::RecommendCap { fps_cap } =
+                        controller.observe(crate::adaptive::FrameMetrics { frame_ms: ms, render_ms, gpu_ms }, budget_ms)
+                    {
+                        smart.recommendation = Some(fps_cap);
+                    }
+                }
+            }
+        }
         // The statistics' counters restart at each log, and nothing was
         // taken while the overlay was off: what they hold then is not this
         // frame's, so it only becomes the base (the last figures stay).
