@@ -18,6 +18,18 @@ static std::vector<std::uint8_t> bytes_of(const std::string& value) {
 }
 
 int main() {
+    // Cover retained builder buffers, the current conversion pair, and save-time copies.
+    require(gta_asset_converter::conversion_working_set_fits(100, 80, 100, 120, 400),
+            "payload working-set accounting must accept a request within the limit");
+    require(!gta_asset_converter::conversion_working_set_fits(100, 80, 100, 120, 330),
+            "payload working-set accounting must include the writer duplicate entry buffer");
+    require(!gta_asset_converter::conversion_working_set_fits(100, 80, 100, 121, 320),
+            "payload working-set accounting must reject a conversion peak above the limit");
+    require(!gta_asset_converter::conversion_working_set_fits(UINT64_MAX, 0, 1, 1, UINT64_MAX),
+            "payload working-set accounting must reject unsigned overflow");
+    require(!gta_asset_converter::conversion_working_set_fits(100, 101, 0, 0, 200),
+            "payload working-set accounting must reject an impossible largest-entry value");
+
     require(rk::rsc::game_of("ydr", 154) == rk::Game::Enhanced, "YDR version 154 must be recognized as Gen9");
     require(rk::rsc::game_of("ydr", 159) == rk::Game::Enhanced, "YDR version 159 must be recognized as Gen9");
     require(rk::rsc::game_of("yft", 171) == rk::Game::Enhanced, "YFT version 171 must be recognized as Gen9");
