@@ -64,6 +64,7 @@ struct Figures {
     passes: u32,
     submits: u32,
     gpu_bytes: u64,
+    stream: Option<glue5_stream::StreamTelemetry>,
 }
 
 #[derive(Default)]
@@ -155,6 +156,14 @@ impl PerfHud {
             if let Some(gpu) = f.gpu {
                 add(&format!(" · GPU {gpu:.1}"), TEXT);
             }
+            if snapshot.smart_enabled {
+                let diagnosis = snapshot.smart_bottleneck.unwrap_or("measuring");
+                let status = snapshot.smart_recommended_cap.map_or_else(
+                    || format!(" · AI: {diagnosis}"),
+                    |cap| format!(" · AI: {diagnosis}, try {cap} FPS"),
+                );
+                add(&status, snapshot.smart_recommended_cap.map_or(GOOD, |_| SLOW));
+            }
             let galley = painter.layout_job(job);
             let rect = place(safe, settings.overlay_corner, galley.size() + vec2(PAD * 2.0, PAD * 1.4));
             painter.rect_filled(rect, 5.0, BACKGROUND);
@@ -171,7 +180,8 @@ impl PerfHud {
         let costs: Vec<_> = costs.into_iter().filter_map(|(l, ms, c)| ms.map(|ms| (l, ms, c))).collect();
         let bound = costs.iter().map(|c| c.1).fold(0.0, f32::max);
         let threads = if full { self.threads.busiest.len() } else { 0 };
-        let mut height = PAD * 2.0 + 18.0 + GRAPH + 6.0 + ROW * (1 + costs.len()) as f32;
+        let mut height = PAD * 2.0 + 18.0 + GRAPH + 6.0
+            + ROW * (1 + costs.len() + snapshot.smart_enabled as usize + f.stream.is_some() as usize) as f32;
         let (w, h) = status.window;
         let scaled = status.back_buffer.filter(|&b| b != (w, h));
         if full {
@@ -209,6 +219,20 @@ impl PerfHud {
             // The one a frame waits on, when it takes most of the frame.
             let limits = *ms == bound && f.frame.is_some_and(|frame| *ms >= frame * 0.8);
             row(y, label, format!("{ms:.1} ms"), if limits { SLOW } else { *color });
+            y += ROW;
+        }
+        if snapshot.smart_enabled {
+            let diagnosis = snapshot.smart_bottleneck.unwrap_or("measuring");
+            let value = snapshot.smart_recommended_cap.map_or_else(
+                || diagnosis.to_owned(),
+                |cap| format!("{diagnosis} · {cap} FPS"),
+            );
+            row(y, "AI Assist", value, snapshot.smart_recommended_cap.map_or(GOOD, |_| SLOW));
+            y += ROW;
+        }
+        if let Some(stream) = f.stream {
+            let value = format!("{} wait · {} req · {} miss", stream.waiting_reads, stream.inflight_requests, stream.cache_misses);
+            row(y, "stream", value, if stream.waiting_reads > 0 { SLOW } else { GOOD });
             y += ROW;
         }
         if !full {
@@ -268,6 +292,7 @@ fn figures(s: &Snapshot) -> Figures {
         passes: s.passes,
         submits: s.submits,
         gpu_bytes: s.gpu_bytes,
+        stream: glue5_runtime::stream_telemetry(),
     }
 }
 
