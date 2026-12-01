@@ -2,7 +2,7 @@ name: Android GPU streaming checks
 
 on:
   push:
-    branches: [ai-performance-engine-foundation]
+    branches: [ai-performance-engine-foundation, native-android-stability]
     paths:
       - "crates/glue5-gpu/**"
       - "crates/glue5-runtime/**"
