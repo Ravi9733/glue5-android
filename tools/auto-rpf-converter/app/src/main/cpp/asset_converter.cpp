@@ -703,7 +703,8 @@ constexpr std::uint64_t kDirectMaxArchiveBytes = 0xFFFFFFFFull;
 constexpr std::uint64_t kDirectMaxEntryBytes = 512ull * 1024ull * 1024ull;
 constexpr std::uint64_t kDirectMaxNestedArchiveBytes = 256ull * 1024ull * 1024ull;
 constexpr std::uint64_t kDirectMaxConvertedResourceBytes = 512ull * 1024ull * 1024ull;
-constexpr std::uint64_t kDirectMaxLivePayloadBytes = 384ull * 1024ull * 1024ull;
+constexpr std::uint64_t kDirectMaxLivePayloadBytes = 376ull * 1024ull * 1024ull;
+constexpr std::uint64_t kDirectMaxEncryptedBinaryVerifyBytes = 4ull * 1024ull * 1024ull;
 constexpr std::uint64_t kDirectMaxOutputBytes = 0xFFFFFFFFull;
 constexpr std::size_t kDirectMaxEntries = 1'000'000;
 constexpr std::size_t kDirectMaxNestedArchives = 500;
@@ -800,6 +801,7 @@ struct DirectArchiveConversionStats {
     std::uint64_t largest_builder_entry_bytes = 0;
     std::size_t nested_rebuilt = 0;
     std::size_t verified_binary_payloads = 0;
+    std::size_t verified_encrypted_binary_payloads = 0;
     std::size_t verified_resource_streams = 0;
     std::size_t encrypted_binary_payloads_not_compared = 0;
     std::vector<std::pair<std::string, std::uint32_t>> converted_resources;
@@ -957,7 +959,8 @@ void verify_open_archive_tree(
     int depth,
     const std::string& archive_prefix,
     const std::unordered_set<std::string>& converted_resource_paths,
-    DirectArchiveConversionStats& stats) {
+    DirectArchiveConversionStats& stats,
+    bool compare_decrypted_encrypted_binary_payloads) {
     if (depth > kDirectMaxNestedDepth) {
         throw std::runtime_error("output nested RPF depth exceeds the validated limit");
     }
@@ -1016,7 +1019,28 @@ void verify_open_archive_tree(
         // separately because their source ciphertext cannot be compared to output plaintext.
         if (source_entry.is_binary() && !source_entry.is_archive()) {
             if (source_entry.encrypted) {
-                ++stats.encrypted_binary_payloads_not_compared;
+                if (output_entry.encrypted) {
+                    throw std::runtime_error("OPEN RPF7 output retained a file-level encrypted binary flag: " + source_entry.path);
+                }
+                const std::uint64_t source_length = source.stored_length(static_cast<int>(i));
+                const std::uint64_t output_length = output.stored_length(output_index);
+                const bool within_verification_limit = compare_decrypted_encrypted_binary_payloads &&
+                    source_entry.size() <= kDirectMaxEncryptedBinaryVerifyBytes &&
+                    output_entry.size() <= kDirectMaxEncryptedBinaryVerifyBytes &&
+                    source_length <= kDirectMaxEncryptedBinaryVerifyBytes &&
+                    output_length <= kDirectMaxEncryptedBinaryVerifyBytes;
+                if (within_verification_limit) {
+                    const auto source_decrypted_stored = source.extract_stored(static_cast<int>(i));
+                    const auto output_decrypted_stored = output.extract_stored(output_index);
+                    if (source_decrypted_stored.size() != source_length ||
+                        output_decrypted_stored.size() != output_length ||
+                        source_decrypted_stored != output_decrypted_stored) {
+                        throw std::runtime_error("RPF output changed decrypted encrypted-binary payload: " + source_entry.path);
+                    }
+                    ++stats.verified_encrypted_binary_payloads;
+                } else {
+                    ++stats.encrypted_binary_payloads_not_compared;
+                }
             } else {
                 const std::uint64_t source_length = source.stored_length(static_cast<int>(i));
                 const std::uint64_t output_length = output.stored_length(output_index);
@@ -1032,7 +1056,8 @@ void verify_open_archive_tree(
             rk::Rpf source_child = source.open_child(static_cast<int>(i));
             rk::Rpf output_child = output.open_child(output_index);
             verify_open_archive_tree(source_child, output_child, depth + 1,
-                                     full_path + "/", converted_resource_paths, stats);
+                                     full_path + "/", converted_resource_paths, stats,
+                                     compare_decrypted_encrypted_binary_payloads);
         }
     }
 }
@@ -1090,7 +1115,7 @@ std::string convert_rpf_archive_to_open_rpf7(const fs::path& source_path,
         for (const auto& converted : stats.converted_resources) {
             converted_resource_paths.insert(lower(converted.first));
         }
-        verify_open_archive_tree(source, output, 0, "", converted_resource_paths, stats);
+        verify_open_archive_tree(source, output, 0, "", converted_resource_paths, stats, true);
         if (output.encryption() != rk::RpfEncryption::Open) {
             throw std::runtime_error("top-level RPF7 output is not OPEN/unencrypted");
         }
@@ -1137,8 +1162,10 @@ std::string convert_rpf_archive_to_open_rpf7(const fs::path& source_path,
                ", resource streams=" + std::to_string(stats.verified_resource_streams) + "\n"
                "Converted payload buffers retained: " + std::to_string(stats.retained_converted_bytes) +
                " bytes; largest entry: " + std::to_string(stats.largest_builder_entry_bytes) +
-               "; live buffer budget: 402653184 bytes (384 MiB)\n"
-               "Encrypted binary payloads not directly compared after decryption: " +
+               "; conversion buffer budget: 394264576 bytes (376 MiB); encrypted verification buffers: at most 8388608 bytes (8 MiB); combined payload budget: 402653184 bytes (384 MiB)\n"
+               "Encrypted binary payloads decrypted and verified (at most 4 MiB each): " +
+               std::to_string(stats.verified_encrypted_binary_payloads) + "\n"
+               "Encrypted binary payloads not compared (standalone/no keys or over 4 MiB): " +
                std::to_string(stats.encrypted_binary_payloads_not_compared) + "\n"
                "Archive bytes: " + std::to_string(output_bytes) + "\n"
                "Verified: RPF7 tree, nested OPEN archives, exact paths, entry kinds, preserved payload bytes and converted resource versions.\n"
@@ -1177,11 +1204,11 @@ std::string verify_open_rpf7_payload_integrity(const fs::path& source_path,
 
     DirectArchiveConversionStats stats;
     const std::unordered_set<std::string> no_conversions;
-    verify_open_archive_tree(source, output, 0, "", no_conversions, stats);
+    verify_open_archive_tree(source, output, 0, "", no_conversions, stats, false);
     return "RPF7 payload integrity verified\n"
            "Binary stored payloads compared: " + std::to_string(stats.verified_binary_payloads) + "\n"
            "Resource streams compared: " + std::to_string(stats.verified_resource_streams) + "\n"
-           "Encrypted binary payloads skipped after decryption: " +
+           "Encrypted binary payloads not compared (standalone verifier has no key material): " +
            std::to_string(stats.encrypted_binary_payloads_not_compared);
 }
 

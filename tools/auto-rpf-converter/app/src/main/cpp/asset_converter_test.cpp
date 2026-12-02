@@ -1,4 +1,5 @@
 #include "asset_converter.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <vector>
 #include <utility>
 #include "ragekit/ragekit.h"
+#include "rpf_crypto.h"
 
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -423,6 +425,68 @@ int main() {
             ng_repacked.extract(ng_payload_index) == bytes_of("synthetic NG payload"),
             "NG source payload must survive direct OPEN repacking");
 
+    // Exercise an entry-level NG-encrypted binary inside an otherwise OPEN RPF7.
+    // This differs from archive-level NG table encryption above. The source entry is
+    // encrypted with deterministic test material; the OPEN repacker must decrypt it,
+    // clear its entry flag, and verify the decrypted stored representation.
+    const fs::path ng_file_source_path = ng_archive_root / "ng_file_encrypted_source.rpf";
+    const fs::path ng_file_output_path = ng_archive_root / "ng_file_encrypted_open.rpf";
+    const auto ng_file_plaintext = bytes_of("file-level NG encrypted binary fixture");
+    rk::RpfBuilder ng_file_builder;
+    ng_file_builder.add_binary("common/data/encrypted.txt", ng_file_plaintext, false);
+    rk::RpfWriteOptions ng_file_options;
+    ng_file_options.encryption = rk::RpfEncryption::Open;
+    ng_file_options.name = ng_file_source_path.filename().string();
+    ng_file_builder.save(ng_file_source_path.string(), ng_file_options);
+
+    const rk::Rpf ng_file_open_fixture = rk::Rpf::open(
+        ng_file_source_path.string(), std::make_shared<rk::RpfKeys>());
+    const int ng_file_index = ng_file_open_fixture.find("common/data/encrypted.txt");
+    require(ng_file_index >= 0, "synthetic file-level NG fixture must contain its binary entry");
+    const rk::RpfEntry& ng_file_entry =
+        ng_file_open_fixture.entries().at(static_cast<std::size_t>(ng_file_index));
+    require(!ng_file_entry.encrypted, "unmodified OPEN fixture entry must start unencrypted");
+    auto ng_file_archive_bytes = rk::rsc::read_file(ng_file_source_path.string());
+    const std::uint64_t ng_file_offset =
+        static_cast<std::uint64_t>(ng_file_entry.offset_blocks) * 512ull;
+    const std::uint64_t ng_file_stored_length = ng_file_open_fixture.stored_length(ng_file_index);
+    require(ng_file_stored_length == ng_file_plaintext.size() &&
+            ng_file_offset <= ng_file_archive_bytes.size() &&
+            ng_file_stored_length <= ng_file_archive_bytes.size() - ng_file_offset,
+            "synthetic NG file payload must fit its uncompressed RPF7 data range");
+    auto ng_file_ciphertext = ng_file_plaintext;
+    rk::rpfcrypto::ng_encrypt(ng_file_ciphertext.data(), ng_file_ciphertext.size(),
+                              ng_file_entry.name, ng_file_entry.uncompressed_size,
+                              ng_test_keys.ng_keys.data(), ng_test_keys.ng_tables.data(),
+                              ng_test_keys.hash_lut.data());
+    std::copy(ng_file_ciphertext.begin(), ng_file_ciphertext.end(),
+              ng_file_archive_bytes.begin() + static_cast<std::ptrdiff_t>(ng_file_offset));
+    const std::uint32_t encrypted_entry_flag = 1;
+    std::memcpy(ng_file_archive_bytes.data() + 16 +
+                    static_cast<std::size_t>(ng_file_index) * 16 + 12,
+                &encrypted_entry_flag, sizeof(encrypted_entry_flag));
+    rk::rsc::write_file(ng_file_source_path.string(), ng_file_archive_bytes);
+
+    const rk::Rpf ng_file_source = rk::Rpf::open(
+        ng_file_source_path.string(), std::make_shared<rk::RpfKeys>(ng_test_keys));
+    require(ng_file_source.entries().at(static_cast<std::size_t>(ng_file_index)).encrypted,
+            "synthetic source entry must carry the RPF file-encrypted flag");
+    require(ng_file_source.extract(ng_file_index) == ng_file_plaintext,
+            "RAGEKIT must decrypt the synthetic NG binary using the imported test keys");
+    const std::string ng_file_report = gta_asset_converter::convert_rpf_archive_to_open_rpf7(
+        ng_file_source_path, ng_file_output_path, ng_key_root);
+    require(ng_file_report.find(
+                "Encrypted binary payloads decrypted and verified (at most 4 MiB each): 1") != std::string::npos &&
+            ng_file_report.find(
+                "Encrypted binary payloads not compared (standalone/no keys or over 4 MiB): 0") != std::string::npos,
+            "direct OPEN conversion must verify the decrypted stored bytes of a small NG-encrypted binary");
+    const rk::Rpf ng_file_output = rk::Rpf::open(
+        ng_file_output_path.string(), std::make_shared<rk::RpfKeys>());
+    const int ng_file_output_index = ng_file_output.find("common/data/encrypted.txt");
+    require(ng_file_output_index >= 0 &&
+            !ng_file_output.entries().at(static_cast<std::size_t>(ng_file_output_index)).encrypted &&
+            ng_file_output.extract(ng_file_output_index) == ng_file_plaintext,
+            "OPEN output must contain the plaintext binary with its encrypted flag cleared");
 
     bool missing_ng_rejected = false;
     try {
