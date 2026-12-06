@@ -27,6 +27,10 @@ jobs:
   rust-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # These checks compile the runtime/GPU crates, not the proprietary game image.
+      # Permit the game's build script to use its unknown-build stub on CI.
+      GLUE5_ALLOW_UNKNOWN_BUILD: "1"
     steps:
       - uses: actions/checkout@v5
       - name: Prepare patched Rust third-party sources
@@ -45,6 +49,9 @@ jobs:
   android-adreno-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # The renderer's Android type-check does not need the user's game data.
+      GLUE5_ALLOW_UNKNOWN_BUILD: "1"
     steps:
       - uses: actions/checkout@v5
       - name: Prepare patched Rust third-party sources
