@@ -56,6 +56,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch supported game.wasm from the private draft release
+        run: |
+          game="$RUNNER_TEMP/game"
+          .github/scripts/draft.sh fetch "$game"
+          echo "GLUE5_GAME_DIR=$game" >> "$GITHUB_ENV"
       - name: Prepare patched Rust third-party sources
         run: bash .mise/tasks/setup
       - uses: dtolnay/rust-toolchain@stable
