@@ -17,7 +17,7 @@ on:
       - "Cargo.lock"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-gpu-streaming-${{ github.ref }}
@@ -28,11 +28,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # These checks compile the runtime/GPU crates, not the proprietary game image.
-      # Permit the game's build script to use its unknown-build stub on CI.
-      GLUE5_ALLOW_UNKNOWN_BUILD: "1"
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch supported game.wasm from the private draft release
+        run: |
+          game="$RUNNER_TEMP/game"
+          .github/scripts/draft.sh fetch "$game"
+          echo "GLUE5_GAME_DIR=$game" >> "$GITHUB_ENV"
       - name: Prepare patched Rust third-party sources
         run: bash .mise/tasks/setup
       - uses: dtolnay/rust-toolchain@stable
@@ -50,8 +53,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # The renderer's Android type-check does not need the user's game data.
-      GLUE5_ALLOW_UNKNOWN_BUILD: "1"
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - name: Prepare patched Rust third-party sources
