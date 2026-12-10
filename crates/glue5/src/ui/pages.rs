@@ -938,21 +938,19 @@ fn settings_items(
                 |ui| toggle(ui, &mut settings.light_graphics_mode),
             )
             .on_hover_text(
-                "On: subtle colour boost, 50% render scale, Bicubic upscaling and a locked 30 FPS cap. VSync stays enabled.",
+                "On: subtle colour boost, 50% render scale and Bicubic upscaling. VSync stays enabled.",
             );
             if mode.changed() {
                 if settings.light_graphics_mode {
                     settings.render_scale = Some(0.50);
                     settings.upscaler = Upscaling::Bicubic;
                     settings.sharpness = 0.35;
-                    settings.max_fps = 30;
-                    settings.vsync = true;
+                            settings.vsync = true;
                     settings.frame_generation = false;
                 } else {
                     settings.render_scale = Some(0.50);
                     settings.upscaler = Upscaling::Bicubic;
                     settings.sharpness = 0.5;
-                    settings.max_fps = 30;
                     settings.vsync = true;
                     settings.frame_generation = false;
                 }
@@ -970,14 +968,26 @@ fn settings_items(
                 settings.render_scale = Some(settings::round_scale(scale));
                 *scale_edit = None;
             }
-            // Keep the requested fixed render profile while allowing VSync
-            // to be switched on or off from the visible control below.
+            // Keep Bicubic reconstruction and allow the player's FPS target to persist.
             settings.upscaler = Upscaling::Bicubic;
-            settings.max_fps = 30;
             settings.frame_generation = false;
             setting(ui, "VSync", Control::Toggle, None, |ui| {
                 toggle(ui, &mut settings.vsync)
             });
+            setting(
+                ui,
+                "Smart Performance (AI Assist)",
+                Control::Toggle,
+                Some("Measures live frame pacing and shows whether the game is GPU-bound or renderer-bound. It does not lower graphics quality."),
+                |ui| toggle(ui, &mut settings.smart_performance),
+            );
+            setting(
+                ui,
+                "Automatic FPS pacing (AI)",
+                Control::Toggle,
+                Some("Optional: applies only sustained FPS-cap recommendations. It never changes resolution, textures, shaders or Bicubic."),
+                |ui| toggle(ui, &mut settings.smart_auto_fps),
+            );
             setting(
                 ui,
                 "Mods & Trainer",

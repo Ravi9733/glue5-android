@@ -46,6 +46,32 @@ public class Glue5Activity extends SDLActivity {
         @Override public void run() { checkTurnipImportRequest(); }
     };
 
+    private android.os.PowerManager thermalPowerManager;
+    private android.os.PowerManager.OnThermalStatusChangedListener thermalStatusListener;
+
+    /** Publish Android thermal severity for the native adaptive frame pacer. */
+    private void publishThermalStatus(int status) {
+        try (java.io.FileOutputStream out =
+                     new java.io.FileOutputStream(new File(getFilesDir(), "thermal-status"), false)) {
+            out.write(Integer.toString(status).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (Exception ignored) {
+            // Missing telemetry must never affect game startup or rendering.
+        }
+    }
+
+    private void startThermalMonitoring() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        try {
+            thermalPowerManager = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (thermalPowerManager == null) return;
+            publishThermalStatus(thermalPowerManager.getCurrentThermalStatus());
+            thermalStatusListener = this::publishThermalStatus;
+            thermalPowerManager.addThermalStatusListener(getMainExecutor(), thermalStatusListener);
+        } catch (Exception ignored) {
+            thermalStatusListener = null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Paths used by the optional AdrenoTools Vulkan loader.
@@ -93,6 +119,7 @@ public class Glue5Activity extends SDLActivity {
             }
         }
         super.onCreate(savedInstanceState);
+        startThermalMonitoring();
         requestPublicStorageAccess();
         // The native Settings page requests the document picker through a
         // marker in this private files directory. No broad storage permission
@@ -1177,5 +1204,14 @@ public class Glue5Activity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[] { "SDL3", "glue5" };
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (thermalPowerManager != null && thermalStatusListener != null) {
+            try { thermalPowerManager.removeThermalStatusListener(thermalStatusListener); }
+            catch (Exception ignored) {}
+        }
+        super.onDestroy();
     }
 }

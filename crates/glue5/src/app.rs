@@ -646,8 +646,25 @@ impl App {
         // What applies at once (the engine's own frame limiter at its next start).
         self.presentation.set_vsync(self.settings.vsync);
         self.presentation.set_metal_hud(self.settings.overlay == PerfOverlay::MetalHud);
-        glue5_gpu::perf::set_on(in_game && self.settings.overlay == PerfOverlay::Glue5);
-        self.presentation.set_frame_rate(self.settings.max_fps.min(30));
+        // Run the frame-time analyser independently of the visible HUD.
+        glue5_gpu::perf::poll_memory_pressure();
+        glue5_gpu::perf::poll_thermal_status();
+        glue5_gpu::perf::set_smart_performance(
+            self.settings.smart_performance,
+            self.settings.max_fps,
+            self.settings.smart_auto_fps,
+        );
+        glue5_gpu::perf::set_on(
+            in_game && (self.settings.overlay == PerfOverlay::Glue5 || self.settings.smart_performance),
+        );
+        // Never silently clamp the selected target to 30. Automatic pacing is
+        // opt-in; without it, the player's selected FPS cap is respected.
+        let presentation_fps = if self.settings.smart_auto_fps {
+            glue5_gpu::perf::effective_fps_cap().unwrap_or(self.settings.max_fps).min(60)
+        } else {
+            self.settings.max_fps.min(60)
+        };
+        self.presentation.set_frame_rate(presentation_fps);
         self.presentation.set_upscaler(upscaler(&self.settings));
         self.presentation.set_sharpness(self.settings.sharpness);
         self.presentation.set_color_boost(self.settings.light_graphics_mode);
@@ -1019,7 +1036,7 @@ impl App {
                 start_mode: if self.mode == Mode::Sandbox { 2 } else { 1 },
                 benchmark: self.mode == Mode::Benchmark,
                 low_memory: s.low_memory,
-                max_fps: s.max_fps.min(30),
+                max_fps: s.max_fps.min(60),
                 online: (self.mode == Mode::Online).then(|| glue5_runtime::Online {
                     name: s.online_name.trim().into(),
                     lobby: self.join.take().unwrap_or_default(),
@@ -1036,7 +1053,7 @@ impl App {
             }
         };
         let started =
-            Started { game_dir, source: self.source, max_fps: s.max_fps.min(30), low_memory: s.low_memory, mods: s.mods };
+            Started { game_dir, source: self.source, max_fps: s.max_fps.min(60), low_memory: s.low_memory, mods: s.mods };
         self.game = Some(Running { game, input: None, started, back_buffer, _audio: audio });
         self.ui.game_started();
         Ok(())

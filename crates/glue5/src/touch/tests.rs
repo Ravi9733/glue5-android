@@ -117,6 +117,7 @@ fn a_tap_lifting_before_the_pad_is_read_presses_once() {
 fn touch_layouts_fit_without_overlapping() {
     for (screen, [l, top, r, b]) in SCREENS {
         let mut t = Touch::new();
+        t.set_button_tiki_layout(true);
         let safe = Rect::from_min_max(pos2(l, top), pos2(screen.x - r, screen.y - b));
         t.layout(screen, safe, 1.0);
         let cases = ACTIVITIES.into_iter().flat_map(|a| [(a, false, false, false), (a, true, false, false)]);
@@ -176,10 +177,24 @@ fn the_layout_follows_the_player() {
     for b in [button::WEST, button::NORTH, button::R2, button::L1] {
         assert!(!bits.contains(&b), "{b:#x} still shown with the phone out");
     }
+    // A car has separate left/right steering taps as well as its pedals.
+    t.set_context(context(Activity::Driving(Driving::Car)));
+    let steering: Vec<_> = t.buttons().iter().filter_map(|b| b.input).collect();
+    assert!(steering.contains(&63) && steering.contains(&64), "car steering buttons missing");
+    for input in [63, 64] {
+        let b = t.buttons().into_iter().find(|b| b.input == Some(input)).unwrap();
+        let (x, y) = at(&t, b.at);
+        t.finger_down(input as u64, x, y);
+        assert!(t.take_inputs().contains(&input), "steering input {input} not held");
+        t.finger_up(input as u64);
+    }
     // In a car the pedals stay.
     t.set_context(PlayerContext { phone: true, ..context(Activity::Driving(Driving::Car)) });
-    let bits: Vec<u16> = t.buttons().iter().map(|b| b.bits).collect();
+    let car_buttons = t.buttons();
+    let bits: Vec<u16> = car_buttons.iter().map(|b| b.bits).collect();
     assert!(bits.contains(&button::R2) && bits.contains(&button::L2) && !bits.contains(&button::NORTH));
+    assert!(car_buttons.iter().any(|b| b.input == Some(63)));
+    assert!(car_buttons.iter().any(|b| b.input == Some(64)));
     // Enter only next to a vehicle.
     t.set_context(PlayerContext { vehicle_near: false, ..context(Activity::OnFoot) });
     assert!(t.buttons().iter().all(|b| b.bits != button::NORTH));
